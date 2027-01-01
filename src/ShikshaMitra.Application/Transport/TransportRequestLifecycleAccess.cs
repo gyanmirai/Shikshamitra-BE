@@ -6,6 +6,7 @@ using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Students;
 using ShikshaMitra.Students.Portal;
 using ShikshaMitra.Students.Records;
+using ShikshaMitra.Students.StudentEnrollments;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Authorization;
@@ -54,11 +55,9 @@ public class TransportRequestLifecycleAccess(StudentPortalAccessService portalAc
 			throw new AbpAuthorizationException();
 	}
 
-	internal async Task<IQueryable<TransportRequestMessage>> VisibleStaffMessagesAsync(IQueryable<TransportRequestMessage> messages)
+	internal static IQueryable<TransportRequestMessage> FilterStaffMessages(IQueryable<TransportRequestMessage> messages,
+		IQueryable<Student> scopedStudents, IQueryable<StudentEnrollment> scopedEnrollments)
 	{
-		if (!await AuthorizationService.IsGrantedAsync(ViewPermission)) return messages.Where(_ => false);
-		var scopedStudents = await studentScope.ApplyCurrentUserScopeAsync(await students.GetQueryableWithoutAutoIncludesAsync());
-		var scopedEnrollments = await enrollments.GetQueryableAsync();
 		return messages.Where(message => scopedStudents.Any(student => student.Id == message.StudentId &&
 			student.AcademicYearId == message.AcademicYearId) || scopedEnrollments.Any(enrollment =>
 			enrollment.StudentId == message.StudentId && enrollment.AcademicYearId == message.AcademicYearId));

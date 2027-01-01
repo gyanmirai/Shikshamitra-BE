@@ -10,6 +10,13 @@ public class StudentEnrollmentConfiguration : IEntityTypeConfiguration<StudentEn
 {
 	public void Configure(EntityTypeBuilder<StudentEnrollment> builder)
 	{
+		ConfigureRecord(builder);
+		builder.HasOne<ShikshaMitra.Students.Student>().WithMany().HasForeignKey(x => x.StudentId).OnDelete(DeleteBehavior.Restrict);
+		builder.HasOne<StudentOnboardingCase>().WithMany().HasForeignKey(x => x.OnboardingCaseId).OnDelete(DeleteBehavior.Restrict);
+	}
+
+	internal static void ConfigureRecord(EntityTypeBuilder<StudentEnrollment> builder)
+	{
 		builder.ToTable(ShikshaMitraConsts.DbTablePrefix + "StudentEnrollments", ShikshaMitraConsts.DbSchema);
 		builder.ConfigureByConvention();
 		builder.Property(x => x.IsActive).IsRequired().HasDefaultValue(true);
@@ -27,7 +34,5 @@ public class StudentEnrollmentConfiguration : IEntityTypeConfiguration<StudentEn
 		builder.HasIndex(x => new { x.TenantId, x.AcademicYearId, x.DivisionId, x.RollNumber })
 			.IsUnique()
 			.HasFilter("\"IsActive\" = true AND \"DivisionId\" IS NOT NULL AND \"RollNumber\" IS NOT NULL");
-		builder.HasOne<ShikshaMitra.Students.Student>().WithMany().HasForeignKey(x => x.StudentId).OnDelete(DeleteBehavior.Restrict);
-		builder.HasOne<StudentOnboardingCase>().WithMany().HasForeignKey(x => x.OnboardingCaseId).OnDelete(DeleteBehavior.Restrict);
 	}
 }

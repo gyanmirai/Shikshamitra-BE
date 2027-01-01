@@ -90,6 +90,7 @@ public class ShikshaMitraEntityFrameworkCoreModule : AbpModule
 
 		context.Services.AddAbpDbContext<AccessReadDbContext>();
 		context.Services.AddAbpDbContext<AuthenticationDbContext>();
+		context.Services.AddAbpDbContext<NotificationReadDbContext>();
 		context.Services.AddAbpDbContext<EmployeeDirectoryDbContext>();
 		context.Services.AddTransient(typeof(IAuthenticationReader<>), typeof(AuthenticationReader<>));
 		context.Services.AddTransient(typeof(IEmployeeDirectoryReader<>), typeof(EmployeeDirectoryReader<>));

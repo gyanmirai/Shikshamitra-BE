@@ -9,9 +9,13 @@ public class CommunicationCampaignConfiguration : IEntityTypeConfiguration<Commu
 {
 	public void Configure(EntityTypeBuilder<CommunicationCampaign> builder)
 	{
+		ConfigureRecord(builder);
+		ConfigureRelationships(builder);
+	}
+
+	internal static void ConfigureRecord(EntityTypeBuilder<CommunicationCampaign> builder)
+	{
 		builder.ToTable("CommunicationCampaigns");
-		builder.HasOne(x => x.Priority).WithMany().HasForeignKey(x => x.PriorityId)
-			.OnDelete(DeleteBehavior.Restrict);
 
 		builder.Property(x => x.CampaignType).IsRequired().HasMaxLength(64);
 		builder.Property(x => x.SourceEntityType).HasMaxLength(80);
@@ -32,7 +36,12 @@ public class CommunicationCampaignConfiguration : IEntityTypeConfiguration<Commu
 		builder.HasIndex(x => new { x.TenantId, x.SourceModule, x.SourceEntityType, x.SourceEntityId })
 			.HasDatabaseName("IX_CommCampaigns_Tenant_SourceEntity");
 		builder.HasIndex(x => new { x.TenantId, x.ScheduledAt });
+	}
 
+	private static void ConfigureRelationships(EntityTypeBuilder<CommunicationCampaign> builder)
+	{
+		builder.HasOne(x => x.Priority).WithMany().HasForeignKey(x => x.PriorityId)
+			.OnDelete(DeleteBehavior.Restrict);
 		builder.HasMany<CommunicationRecipientSnapshot>()
 			.WithOne()
 			.HasForeignKey(x => x.CampaignId)

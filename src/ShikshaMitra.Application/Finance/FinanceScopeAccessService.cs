@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.Security;
 using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.Students;
 using ShikshaMitra.TenantSettings.AcademicYears;
@@ -88,9 +89,9 @@ public partial class FinanceScopeAccessService(
 		return FinanceStudentScopeQueryBuilder.ApplyPayerScope(students, scope);
 	}
 
-	private async Task GetActiveIdentityAsync(Guid userId)
+	private async Task GetActiveIdentityAsync(Guid userId, IReadOnlyRepository<IdentityUser, Guid>? accounts = null)
 	{
-		var identity = await identityUsers.FindAsync(userId, includeDetails: false);
+		var identity = await (accounts ?? identityUsers).FindAsync(userId, includeDetails: false);
 		if (!CurrentTenant.Id.HasValue || identity == null || !identity.IsActive || identity.TenantId != CurrentTenant.Id)
 			throw new AbpAuthorizationException("Finance request identity is unavailable.");
 	}
@@ -222,7 +223,7 @@ public partial class FinanceScopeAccessService(
 		}
 	}
 
-	internal async Task<IQueryable<Student>> GetScopedStudentsQueryAsync()
+	internal async Task<IQueryable<Student>> GetScopedStudentsQueryAsync(IQueryable<Student>? records = null)
 	{
 		var currentUserId = CurrentUser.Id;
 		if (!currentUserId.HasValue)
@@ -230,9 +231,11 @@ public partial class FinanceScopeAccessService(
 			throw new AbpAuthorizationException("Current user context is required.");
 		}
 
-		await GetActiveIdentityAsync(currentUserId.Value);
+		// A compact read model must keep the active identity check without activating the application model.
+		await GetActiveIdentityAsync(currentUserId.Value, records == null ? null :
+			LazyServiceProvider.LazyGetRequiredService<IAuthenticationReader<IdentityUser>>());
 		var scope = await userScopeService.GetAssignedAcademicScopeAsync(currentUserId.Value);
-		var query = (await studentRepository.GetQueryableAsync()).Where(student => student.TenantId == CurrentTenant.Id);
+		var query = (records ?? await studentRepository.GetQueryableAsync()).Where(student => student.TenantId == CurrentTenant.Id);
 
 		return FinanceStudentScopeQueryBuilder.ApplyPayerScope(query, scope);
 	}

@@ -15,7 +15,7 @@ V1.3.2,1,Platform,Day 80,Open,Check dynamic execution policy,,
 V1.3.3,2,Platform,Day 85,Partial,Review other risky sinks and input limits beyond shared web rich-text previews,,src/utils/sanitize-html.ts
 V1.3.4,2,Platform,Day 85,Open,Check uploaded vector graphics,,
 V1.3.5,2,Platform,Day 85,Partial,Review other configurable expressions and server-rendered templates,,src/utils/sanitize-html.test.ts
-V1.3.6,2,Platform,Day 85,Open,Check server fetch destinations,,
+V1.3.6,2,Platform,Day 85,Partial,Verify remaining outbound callers and staging network restrictions,test/ShikshaMitra.Application.Tests/Common/PdfRemoteAssetReader_Tests.cs,
 V1.3.7,2,Platform,Day 85,Open,Review editable report templates,,
 V1.3.8,2,Platform,Day 85,Open,Confirm naming-service integrations,,
 V1.3.9,2,Platform,Day 85,Open,Confirm external cache data handling,,

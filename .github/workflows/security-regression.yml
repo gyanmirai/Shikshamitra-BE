@@ -127,6 +127,14 @@ jobs:
         run: >-
           python3 scripts/testing/run-security-tests.py test/ShikshaMitra.Application.Tests
           --filter "FullyQualifiedName~Named_student_report_download_rechecks_the_exported_enrollment|FullyQualifiedName~Student_record_profile_respects_division_boundary|FullyQualifiedName~Applicant_identity_notes_and_activity_direct_ids|FullyQualifiedName~Document_finalization_scope_allows_assigned_standard|FullyQualifiedName~App_access_rejects_bad_reasons_unlinked_accounts"
+      - name: Check server-side PDF asset and web push destination restrictions
+        run: >-
+          python3 scripts/testing/run-security-tests.py test/ShikshaMitra.Application.Tests
+          --filter "FullyQualifiedName~PdfRemoteAssetReader_Tests|FullyQualifiedName~WebPushEndpointValidator_Tests|FullyQualifiedName~WebPushNotificationChannel_Tests"
+      - name: Check PDF rendering with local resources
+        run: >-
+          python3 scripts/testing/run-security-tests.py test/ShikshaMitra.HttpApi.Tests
+          --filter "FullyQualifiedName~PdfPortability_Tests"
       - name: Check API privacy, upload scanning and school document access
         run: >-
           python3 scripts/testing/run-security-tests.py test/ShikshaMitra.HttpApi.Tests

@@ -1,5 +1,11 @@
 # Security Implementation
 
+## External PDF assets
+
+The generic PDF renderer accepts remote images or fonts only from exact HTTPS asset URLs listed in the platform-managed `Pdf:AllowedRemoteAssets` configuration array. Without entries, remote fetching is disabled. Use fixed port-443 URLs without credentials, query strings or fragments. Local images, embedded fonts and the existing seating PDF do not need this configuration.
+
+The remote reader checks all DNS answers before connecting to a validated public address, uses normal TLS certificate validation, disallows redirects, proxies and cookies, and limits each response to 5 MiB and ten seconds. Keep the allowlist under deployment control and use only trusted asset providers. Verify outbound network restrictions in staging. The web push client shares the public-address and pinned-connection checks. See [OWASP SSRF prevention](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html).
+
 Cross-cutting backend security documentation.
 
 - [ASVS Level 2 review register and verification procedure](./asvs-level-2.md)

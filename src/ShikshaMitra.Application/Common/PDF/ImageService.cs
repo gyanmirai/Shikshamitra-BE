@@ -1,14 +1,13 @@
 ﻿using ShikshaMitra.Common.PDF;
 using ShikshaMitra.Common.PDF.Elements;
 using System;
-using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using Volo.Abp.DependencyInjection;
 
 namespace ShikshaMitra.Common;
 
-public class ImageService(IHttpClientFactory httpClientFactory) : IImageService, IScopedDependency
+public class ImageService(PdfRemoteAssetReader assets) : IImageService, IScopedDependency
 {
 	/// <summary>
 	/// Loads an image from the specified URI asynchronously.
@@ -23,11 +22,7 @@ public class ImageService(IHttpClientFactory httpClientFactory) : IImageService,
 			throw new ArgumentException("The URI cannot be null or whitespace.", nameof(uri));
 		}
 
-		using var client = httpClientFactory.CreateClient();
-		var response = await client.GetAsync(uri, cancellationToken);
-		response.EnsureSuccessStatusCode();
-		var bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken);
-		return bytes;
+		return await assets.ReadAsync(uri, cancellationToken);
 	}
 
 	/// <summary>

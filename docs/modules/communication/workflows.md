@@ -44,5 +44,7 @@ TL;DR: use the shared application services and let the server determine eligible
 2. Delivered shows Sending, Sent and Failed delivery counts. Completed shows Sent and Failed, with Sending while deliveries are pending.
 3. Staff with full audience scope can inspect delivery rows with GR number and class/division for student recipients. Staff with Announcement Send may retry individual or all eligible failed deliveries even after the due time.
 4. Retries preserve the lifecycle status, update channel outcomes, and record previous attempt outcomes. Deliveries with unconfirmed provider acceptance are excluded from retry to avoid duplicates.
+   Announcement email jobs process at most five sends concurrently per batch. Confirmed temporary SMTP rejections are retried automatically after one and five minutes, and known daily sending quota rejections after six and 24 hours, with staggered timing. Automatic retries stop after three total attempts or when the announcement is due. Before a delayed send, the worker rechecks the requesting staff member's access, the original recipient's current identity and destination, and channel and consent eligibility. Eligible failures can still be retried manually.
+   Notification channel settings exclude SMS because SMS delivery is unavailable. Legacy SMS selections in saved announcement drafts can be edited, but publishing or scheduling requires removing SMS.
 
 5. Announcement email includes named links to the attached documents. Document links use the existing authenticated file service.

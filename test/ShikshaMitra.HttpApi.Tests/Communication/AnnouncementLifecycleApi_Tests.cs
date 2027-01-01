@@ -1,16 +1,26 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Threading.Tasks;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
+using ShikshaMitra.Application.Communication;
 using ShikshaMitra.Communication.Notifications;
+using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Traits;
+using ShikshaMitra.Settings;
 using Shouldly;
+using Volo.Abp.BackgroundJobs;
+using Volo.Abp.Data;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.EntityFrameworkCore;
 using Volo.Abp.MultiTenancy;
+using Volo.Abp.SettingManagement;
 using Volo.Abp.Uow;
 using Xunit;
 
@@ -196,6 +206,215 @@ public class AnnouncementLifecycleApi_Tests(ShikshaMitraApiTestFactory factory) 
 		detail.AnnouncementFailedCount.ShouldBe(1);
 	}
 
+	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Expired_Email_Automatic_Retry_Preserves_Failure_And_Stale_Jobs_Cannot_Send()
+	{
+		var id = Guid.NewGuid();
+		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+		var now = DateTimeOffset.UtcNow;
+		var attemptId = Guid.NewGuid();
+		var uncertainId = Guid.NewGuid();
+
+		using (var scope = Factory.Services.CreateScope())
+		{
+			var services = scope.ServiceProvider;
+			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
+			using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			await services.GetRequiredService<IRepository<CommunicationCampaign, Guid>>()
+				.InsertAsync(new CommunicationCampaign(id, tenantId)
+				{
+					AcademicYearId = Factory.SeededAcademicYearId, CampaignType = "Announcement", Title = "Expired retry",
+					Status = CommunicationCampaignStatus.Queued, PublishedAt = now.AddHours(-2), DueAt = now.AddHours(-1)
+				});
+			var attempts = services.GetRequiredService<IRepository<DeliveryAttempt, Guid>>();
+			var attempt = new DeliveryAttempt(attemptId, tenantId)
+			{
+				CampaignId = id, Channel = CommunicationChannelType.Email, Destination = "test@example.invalid",
+				AttemptNumber = 2, Status = CommunicationDeliveryStatus.Queued, ErrorCode = "SMTP_DAILY_QUOTA_EXCEEDED",
+				ErrorMessage = "The school's email provider has reached its daily sending limit."
+			};
+			attempt.SetProperty("AnnouncementEmailPayload", JsonSerializer.Serialize(
+				new AnnouncementEmailDeliveryArgs(tenantId, id, attemptId, "Notice", "Content", null, "en", false), JsonOptions));
+			attempt.SetProperty("AnnouncementEmailRetryAt", now.AddMinutes(-10).ToString("O"));
+			await attempts.InsertAsync(attempt);
+			await attempts.InsertAsync(new DeliveryAttempt(uncertainId, tenantId)
+			{
+				CampaignId = id, Channel = CommunicationChannelType.Email, Destination = "unknown@example.invalid",
+				Status = CommunicationDeliveryStatus.UnknownAcceptance, ErrorCode = "SMTP_SEND_UNCONFIRMED"
+			});
+			await unit.CompleteAsync();
+		}
+
+		using (var scope = Factory.Services.CreateScope())
+		{
+			var services = scope.ServiceProvider;
+			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
+			var app = services.GetRequiredService<CommunicationAppService>();
+			// An obsolete job for attempt 1 is ignored, even though attempt 2 is queued.
+			await app.DispatchAnnouncementEmailAsync(new AnnouncementEmailDeliveryReference(tenantId, id, attemptId, 1));
+			using (var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true))
+			{
+				var queued = await services.GetRequiredService<IRepository<DeliveryAttempt, Guid>>().GetAsync(attemptId);
+				queued.Status.ShouldBe(CommunicationDeliveryStatus.Queued);
+				queued.AttemptNumber.ShouldBe(2);
+				await unit.CompleteAsync();
+			}
+			await app.DispatchAnnouncementEmailAsync(new AnnouncementEmailDeliveryReference(tenantId, id, attemptId, 2));
+			await app.DispatchAnnouncementEmailAsync(new AnnouncementEmailDeliveryReference(tenantId, id, attemptId, 2));
+			await app.DispatchAnnouncementEmailAsync(new AnnouncementEmailDeliveryReference(tenantId, id, uncertainId));
+			using (var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true))
+			{
+				var attempts = services.GetRequiredService<IRepository<DeliveryAttempt, Guid>>();
+				var expired = await attempts.GetAsync(attemptId);
+				expired.Status.ShouldBe(CommunicationDeliveryStatus.Failed);
+				expired.ErrorCode.ShouldBe("SMTP_DAILY_QUOTA_EXCEEDED");
+				expired.GetProperty<string>("AnnouncementEmailPayload").ShouldBeNull();
+				expired.GetProperty<string>("AnnouncementEmailRetryAt").ShouldBeNull();
+				var uncertain = await attempts.GetAsync(uncertainId);
+				uncertain.Status.ShouldBe(CommunicationDeliveryStatus.UnknownAcceptance);
+				await unit.CompleteAsync();
+			}
+		}
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Definite_Announcement_Email_Rejection_Queues_One_Retry_And_Unknown_Acceptance_Does_Not()
+	{
+		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+		var userId = Guid.Parse(TestAuthHandler.TestUserId);
+		var now = DateTimeOffset.UtcNow;
+		var campaignId = Guid.NewGuid();
+		var recipientId = Guid.NewGuid();
+		var attemptId = Guid.NewGuid();
+		var unknownRecipientId = Guid.NewGuid();
+		var unknownAttemptId = Guid.NewGuid();
+		var gateway = Substitute.For<ICommunicationChannelGateway>();
+		gateway.CanHandle(CommunicationChannelType.Email, "SMTP").Returns(true);
+		gateway.SendAsync(Arg.Any<CommunicationSendRequest>()).Returns(call =>
+		{
+			var request = call.Arg<CommunicationSendRequest>();
+			return Task.FromResult(request.RecipientSnapshotId == unknownRecipientId
+				? new CommunicationSendResult
+				{
+					Status = CommunicationDeliveryStatus.Failed, ErrorCode = "SMTP_SEND_UNCONFIRMED"
+				}
+				: request.AttemptNumber == 1
+					? new CommunicationSendResult
+					{
+						Status = CommunicationDeliveryStatus.Failed, ErrorCode = "SMTP_TEMPORARY_REJECTION",
+						ErrorMessage = "The provider temporarily declined the message."
+					}
+					: new CommunicationSendResult { Status = CommunicationDeliveryStatus.Sent, SentAt = now });
+		});
+
+		using var scope = Factory.Services.CreateScope();
+		var services = scope.ServiceProvider;
+		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
+		var units = services.GetRequiredService<IUnitOfWorkManager>();
+		var settings = services.GetRequiredService<ISettingManager>();
+		var settingName = ShikshaMitraSettingDefinitionProvider.NotificationChannels;
+		string? previous;
+		using (var unit = units.Begin(requiresNew: true))
+		{
+			previous = await settings.GetOrNullForTenantAsync(settingName, tenantId, fallback: false);
+			await settings.SetForTenantAsync(tenantId, settingName, "[\"Email\"]", forceToSet: true);
+			await services.GetRequiredService<IRepository<CommunicationCampaign, Guid>>()
+				.InsertAsync(new CommunicationCampaign(campaignId, tenantId)
+				{
+					AcademicYearId = Factory.SeededAcademicYearId, CampaignType = "Announcement", Title = "Email background retry",
+					AudienceDefinitionJson = JsonSerializer.Serialize(new CommunicationAudienceDefinitionDto { UserIds = [userId] }, JsonOptions),
+					Status = CommunicationCampaignStatus.Queued, PublishedAt = now.AddMinutes(-1), DueAt = now.AddDays(1)
+				});
+			var recipients = services.GetRequiredService<IRepository<CommunicationRecipientSnapshot, Guid>>();
+			await recipients.InsertAsync(new CommunicationRecipientSnapshot(recipientId, tenantId)
+			{
+				CampaignId = campaignId, RecipientType = "User", RecipientId = userId, UserId = userId,
+				// A staff-requested correction may differ from the original published snapshot.
+				Email = "old@example.invalid"
+			});
+			await recipients.InsertAsync(new CommunicationRecipientSnapshot(unknownRecipientId, tenantId)
+			{
+				CampaignId = campaignId, RecipientType = "User", Email = "unknown@example.invalid"
+			});
+			var attempts = services.GetRequiredService<IRepository<DeliveryAttempt, Guid>>();
+			foreach (var (id, snapshotId, destination) in new[]
+			{
+				(attemptId, recipientId, TestAuthHandler.TestEmail),
+				(unknownAttemptId, unknownRecipientId, "unknown@example.invalid")
+			})
+			{
+				var attempt = new DeliveryAttempt(id, tenantId)
+				{
+					CampaignId = campaignId, RecipientSnapshotId = snapshotId, Channel = CommunicationChannelType.Email,
+					ProviderName = "SMTP", Destination = destination, Status = CommunicationDeliveryStatus.Queued
+				};
+				attempt.SetProperty("AnnouncementEmailPayload", JsonSerializer.Serialize(
+					new AnnouncementEmailDeliveryArgs(tenantId, campaignId, id, "Notice", "Message", null, "en", false, userId), JsonOptions));
+				await attempts.InsertAsync(attempt);
+			}
+			await unit.CompleteAsync();
+		}
+		try
+		{
+			var app = ActivatorUtilities.CreateInstance<CommunicationAppService>(services,
+				(IEnumerable<ICommunicationChannelGateway>)[gateway]);
+			app.LazyServiceProvider = services.GetRequiredService<CommunicationAppService>().LazyServiceProvider;
+			var firstReference = new AnnouncementEmailDeliveryReference(tenantId, campaignId, attemptId);
+			await app.DispatchAnnouncementEmailAsync(firstReference);
+			await app.DispatchAnnouncementEmailAsync(firstReference); // Obsolete generation cannot submit again.
+			await app.DispatchAnnouncementEmailAsync(new AnnouncementEmailDeliveryReference(tenantId, campaignId, unknownAttemptId));
+
+			AnnouncementEmailDeliveryReference retry;
+			using (var unit = units.Begin(requiresNew: true))
+			{
+				var attempts = services.GetRequiredService<IRepository<DeliveryAttempt, Guid>>();
+				var pending = await attempts.GetAsync(attemptId);
+				pending.Status.ShouldBe(CommunicationDeliveryStatus.Queued);
+				pending.AttemptNumber.ShouldBe(2);
+				pending.GetProperty<string>("AnnouncementEmailPayload").ShouldNotBeNull();
+				pending.GetProperty<string>("AnnouncementRetryHistory").ShouldNotBeNull().ShouldContain("SMTP_TEMPORARY_REJECTION");
+				var unknown = await attempts.GetAsync(unknownAttemptId);
+				unknown.Status.ShouldBe(CommunicationDeliveryStatus.UnknownAcceptance);
+				unknown.GetProperty<string>("AnnouncementEmailPayload").ShouldBeNull();
+				var db = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+				var key = attemptId.ToString("D");
+				var job = await db.Set<BackgroundJobRecord>().SingleAsync(row => row.JobArgs.Contains(key));
+				(job.NextTryTime - job.CreationTime).TotalSeconds.ShouldBeGreaterThanOrEqualTo(59);
+				retry = JsonSerializer.Deserialize<AnnouncementEmailBatchArgs>(job.JobArgs, JsonOptions)!.Deliveries.Single();
+				retry.AttemptNumber.ShouldBe(2);
+				var unknownKey = unknownAttemptId.ToString("D");
+				(await db.Set<BackgroundJobRecord>().AnyAsync(row => row.JobArgs.Contains(unknownKey))).ShouldBeFalse();
+
+				// Advance just this persisted retry marker without sleeping or contacting SMTP.
+				pending.SetProperty("AnnouncementEmailRetryAt", now.AddMinutes(-1).ToString("O"));
+				await attempts.UpdateAsync(pending);
+				await unit.CompleteAsync();
+			}
+
+			await app.DispatchAnnouncementEmailAsync(retry);
+			await app.DispatchAnnouncementEmailAsync(retry); // Confirmed acceptance cannot submit again.
+			using (var unit = units.Begin(requiresNew: true))
+			{
+				var stored = await services.GetRequiredService<IRepository<DeliveryAttempt, Guid>>().GetAsync(attemptId);
+				stored.Status.ShouldBe(CommunicationDeliveryStatus.Sent);
+				stored.AttemptNumber.ShouldBe(2);
+				stored.GetProperty<string>("AnnouncementEmailPayload").ShouldBeNull();
+				stored.GetProperty<string>("AnnouncementEmailRetryAt").ShouldBeNull();
+				await unit.CompleteAsync();
+			}
+			await gateway.Received(2).SendAsync(Arg.Is<CommunicationSendRequest>(request => request.RecipientSnapshotId == recipientId));
+			await gateway.Received(1).SendAsync(Arg.Is<CommunicationSendRequest>(request => request.RecipientSnapshotId == unknownRecipientId));
+		}
+		finally
+		{
+			using var unit = units.Begin(requiresNew: true);
+			await settings.SetForTenantAsync(tenantId, settingName, previous, forceToSet: true);
+			await unit.CompleteAsync();
+		}
+	}
+
 	[Theory]
 	[InlineData("publish")]
 	[InlineData("schedule")]
@@ -232,23 +451,49 @@ public class AnnouncementLifecycleApi_Tests(ShikshaMitraApiTestFactory factory) 
 		(await GetAndReadAsync<CommunicationOptionDto[]>(optionsUrl)).Select(option => option.Label)
 			.ShouldBe(["In-App"]);
 
-		using var saved = await Client.PutAsJsonAsync(settingsUrl, new[] { 0, 2, 1, 1 }, JsonOptions);
+		using var smsUnavailable = await Client.PutAsJsonAsync(settingsUrl, new[] { 0, 2, 1 }, JsonOptions);
+		smsUnavailable.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		var smsProblem = await smsUnavailable.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+		smsProblem.GetProperty("detail").GetString().ShouldContain("SMS delivery is currently unavailable");
+		(await GetAndReadAsync<int[]>(settingsUrl)).ShouldBe([(int)CommunicationChannelType.InApp]);
+
+		using var saved = await Client.PutAsJsonAsync(settingsUrl, new[] { 0, 2, 2 }, JsonOptions);
 		saved.EnsureSuccessStatusCode();
-		(await GetAndReadAsync<int[]>(settingsUrl)).ShouldBe([1, 0, 2]);
-		(await GetAndReadAsync<int[]>(legacySettingsUrl)).ShouldBe([1, 0, 2]);
+		(await GetAndReadAsync<int[]>(settingsUrl)).ShouldBe([0, 2]);
+		(await GetAndReadAsync<int[]>(legacySettingsUrl)).ShouldBe([0, 2]);
 		(await GetAndReadAsync<CommunicationOptionDto[]>(optionsUrl)).Select(option => option.Label)
-			.ShouldBe(["SMS", "WhatsApp", "Email"]);
+			.ShouldBe(["WhatsApp", "Email"]);
 		(await GetAndReadAsync<CommunicationOptionDto[]>(ScopedUrl("/channel-options")))
-			.Select(option => option.Label).ShouldBe(["SMS", "WhatsApp", "Email"]);
+			.Select(option => option.Label).ShouldBe(["WhatsApp", "Email"]);
 
 		using var unsupported = await Client.PutAsJsonAsync(settingsUrl, new[] { 4 }, JsonOptions);
 		unsupported.IsSuccessStatusCode.ShouldBeFalse();
-		(await GetAndReadAsync<int[]>(settingsUrl)).ShouldBe([1, 0, 2]);
+		(await GetAndReadAsync<int[]>(settingsUrl)).ShouldBe([0, 2]);
 
 		using var cleared = await Client.PutAsJsonAsync(settingsUrl, Array.Empty<int>(), JsonOptions);
 		cleared.EnsureSuccessStatusCode();
 		(await GetAndReadAsync<int[]>(settingsUrl)).ShouldBeEmpty();
 		(await GetAndReadAsync<CommunicationOptionDto[]>(optionsUrl)).ShouldBeEmpty();
+	}
+
+	[Theory]
+	[InlineData("publish")]
+	[InlineData("schedule")]
+	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Legacy_Sms_Announcement_Remains_A_Draft_And_Returns_An_Actionable_Error(string action)
+	{
+		var draft = await PostAndReadAsync<JsonElement>(ScopedUrl(), new
+		{
+			Title = "SMS announcement draft",
+			Channels = new[] { "Sms", "InApp" }
+		});
+		var id = draft.GetProperty("id").GetGuid();
+		using var response = await Client.PutAsync(ScopedUrl($"/{id}/{action}"), null);
+		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		var problem = await response.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+		problem.GetProperty("detail").GetString().ShouldContain("SMS delivery is currently unavailable");
+		var stored = await GetAndReadAsync<JsonElement>(ScopedUrl($"/{id}"));
+		stored.GetProperty("announcementStatus").GetString().ShouldBe("Draft");
 	}
 
 	[Fact]

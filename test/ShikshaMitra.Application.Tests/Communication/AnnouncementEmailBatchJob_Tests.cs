@@ -23,7 +23,7 @@ public class AnnouncementEmailBatchJob_Tests
 	}
 
 	[Fact]
-	public async Task Worker_sends_twenty_in_parallel_and_waits_before_starting_the_next_batch()
+	public async Task Worker_limits_concurrency_to_five_within_each_twenty_delivery_batch()
 	{
 		var deliveries = CreateDeliveries(45);
 		var releaseFirstBatch = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -31,14 +31,14 @@ public class AnnouncementEmailBatchJob_Tests
 		var started = 0;
 		var dispatch = AnnouncementEmailBatchJob.DispatchBatchesAsync(deliveries, async _ =>
 		{
-			if (Interlocked.Increment(ref started) == 20) firstBatchStarted.SetResult();
+			if (Interlocked.Increment(ref started) == AnnouncementEmailBatchJob.MaxParallelSends) firstBatchStarted.SetResult();
 			await releaseFirstBatch.Task;
 		});
 
 		try
 		{
 			await firstBatchStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
-			Volatile.Read(ref started).ShouldBe(20);
+			Volatile.Read(ref started).ShouldBe(AnnouncementEmailBatchJob.MaxParallelSends);
 			dispatch.IsCompleted.ShouldBeFalse();
 		}
 		finally

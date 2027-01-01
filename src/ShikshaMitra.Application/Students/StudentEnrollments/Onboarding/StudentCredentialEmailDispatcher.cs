@@ -146,6 +146,7 @@ public class StudentCredentialEmailDispatcher(IRepository<StudentCredentialEmail
 					}
 					await sender.SendAsync(request.Email, password == null ? "Student account access - " + state.SchoolName : "Your school app credentials - " + state.SchoolName,
 						StudentCredentialEmailTemplate.Build(state, user, password, resetUrl, user.ShouldChangePasswordOnNextLogin), true);
+					request.RecordCredentialDelivery(password != null ? user.LastPasswordChangeTime : null);
 					request.Sent(DateTime.UtcNow);
 				}
 			}

@@ -59,11 +59,15 @@ public class AttendanceEntry : FullAuditedEntity<Guid>, IMultiTenant
 	/// </summary>
 	public string? Remarks { get; private set; }
 	public string? GuardianAbsenceReason { get; private set; }
+	public string? GuardianAbsenceCategory { get; private set; }
 
-	public void SetGuardianAbsenceReason(string reason)
+	public void SetGuardianAbsenceReason(string reason, string? category = null)
 	{
 		if (Status != AttendanceStatus.Absent) throw new BusinessException("MobileAcademics:AbsenceRequired");
+		if (category is not (null or "medical" or "family" or "travel" or "personal" or "other"))
+			throw new BusinessException("MobileAcademics:InvalidAbsenceCategory");
 		GuardianAbsenceReason = Check.Length(Check.NotNullOrWhiteSpace(reason, nameof(reason)).Trim(), nameof(reason), 500);
+		if (category != null) GuardianAbsenceCategory = category;
 	}
 
 	/// <summary>

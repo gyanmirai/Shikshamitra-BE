@@ -73,7 +73,7 @@ public class AuthenticationDbContext(DbContextOptions<AuthenticationDbContext> o
 		if (!ChangeTracker.AutoDetectChangesEnabled) ChangeTracker.DetectChanges();
 		LazyServiceProvider?.LazyGetService<IRequestWriteGuard>()?.Validate(ChangeTracker);
 		var changes = ChangeTracker.Entries().Where(entry => entry.State is EntityState.Added or EntityState.Modified or EntityState.Deleted);
-		if (changes.Any(entry => entry.Entity is Student or StudentPortalAccountLink or StudentAppAccessRestriction or UserPermissionDeny))
+		if (changes.Any(entry => entry.Entity is Student or StudentPortalAccountLink or StudentAppAccessRestriction or StudentCredentialEmailRequest or UserPermissionDeny))
 			throw new NotSupportedException("Authentication cannot change portal access or permission denials.");
 
 		// An identity role edit changes HR setup. Commit both in the same transaction even outside an ABP unit.
@@ -104,5 +104,6 @@ public class AuthenticationDbContext(DbContextOptions<AuthenticationDbContext> o
 		student.Ignore(x => x.Notes);
 		builder.ApplyConfiguration(new StudentPortalAccountLinkConfiguration());
 		builder.ApplyConfiguration(new StudentAppAccessRestrictionConfiguration());
+		builder.ApplyConfiguration(new StudentCredentialEmailRequestConfiguration());
 	}
 }

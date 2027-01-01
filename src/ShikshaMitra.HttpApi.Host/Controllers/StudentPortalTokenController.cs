@@ -41,20 +41,31 @@ public class StudentPortalTokenController : TokenController
 	protected override async Task<IActionResult> HandleShouldChangePasswordOnNextLoginAsync(OpenIddictRequest request, IdentityUser user, string currentPassword)
 	{
 		var isPortalUser = await PortalLogin.IsPortalUserAsync(user);
-		if (await UserManager.IsLockedOutAsync(user) || (isPortalUser && !await PortalLogin.CanAccessAsync(user))) return Deny();
+		if (!await TenantActivity.IsActiveAsync(user.TenantId)) return DenyInactiveTenant();
+		if (!user.IsActive || await UserManager.IsLockedOutAsync(user) || (isPortalUser && !await PortalLogin.CanAccessAsync(user))) return Deny();
 		if (!await UserManager.CheckPasswordAsync(user, currentPassword))
 		{
 			await UserManager.AccessFailedAsync(user);
 			return Deny();
 		}
 		await UserManager.ResetAccessFailedCountAsync(user);
+		if (isPortalUser && !user.EmailConfirmed && !await PortalLogin.CanUseDeliveredTemporaryPasswordAsync(user))
+			return await base.HandleConfirmUserAsync(request, user);
 		if (!isPortalUser) return Forbid(new AuthenticationProperties(new Dictionary<string, string?>
 		{
 			[OpenIddictServerAspNetCoreConstants.Properties.Error] = OpenIddictConstants.Errors.InvalidGrant,
 			[OpenIddictServerAspNetCoreConstants.Properties.ErrorDescription] = "PASSWORD_CHANGE_REQUIRED"
 		}), OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
 		verifiedTemporaryUserId = user.Id;
-		return await base.HandleShouldChangePasswordOnNextLoginAsync(request, user, currentPassword);
+		return await base.HandleChangePasswordAsync(request, user, currentPassword, ChangePasswordType.ShouldChangePasswordOnNextLogin);
+	}
+
+	protected override async Task<IActionResult> HandleConfirmUserAsync(OpenIddictRequest request, IdentityUser user)
+	{
+		if (verifiedTemporaryUserId != user.Id && request.IsPasswordGrantType() && !user.EmailConfirmed && user.ShouldChangePasswordOnNextLogin &&
+			await PortalLogin.IsPortalUserAsync(user))
+			return await HandleShouldChangePasswordOnNextLoginAsync(request, user, request.Password!);
+		return await base.HandleConfirmUserAsync(request, user);
 	}
 
 	protected override async Task<IActionResult> HandleTwoFactorLoginAsync(OpenIddictRequest request, IdentityUser user)

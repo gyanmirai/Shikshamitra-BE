@@ -100,7 +100,7 @@ public class MobileSubmissionInput : MobileAcademicInput
 	public List<Guid> AttachmentIds { get; set; } = [];
 }
 
-public record MobileAttendanceDayDto(DateOnly Date, string Status, Guid? LeaveRequestId, string? Note, string? Reason);
+public record MobileAttendanceDayDto(DateOnly Date, string Status, Guid? LeaveRequestId, string? Note, string? Reason, string? ReasonCategory = null);
 public record MobileAttendanceOverviewDto(Guid StudentId, Guid AcademicYearId, int TotalPresent, int TotalAbsent, int TotalHalfDay, int TotalLate, double? CurrentPercentage, double? GoalPercentage);
 public class MobileCalendarInput : MobileAcademicInput
 {
@@ -123,6 +123,7 @@ public record MobileLeaveDto(Guid Id, Guid LeaveTypeId, string Reason, DateOnly 
 public class MobileAbsenceInput : MobileAcademicInput
 {
 	[Required, StringLength(500)] public string Reason { get; set; } = "";
+	[RegularExpression("^(medical|family|travel|personal|other)$")] public string? Category { get; set; }
 }
 
 public class MobileChapterDto

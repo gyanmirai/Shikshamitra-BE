@@ -49,6 +49,8 @@ public interface IExamResultAppService : IApplicationService
     /// </summary>
     Task<StudentResultViewDto> GetStudentResultDetailsAsync(Guid examId, Guid studentId, Guid? divisionId = null);
 
+    Task<byte[]> DownloadStudentResultPdfAsync(Guid examId, Guid studentId, Guid? divisionId = null);
+    Task<byte[]> DownloadReportCardPdfAsync(ReportCardPilotInput? input);
     Task<ReportCardPilotDto> GetReportCardDemoAsync();
     Task<ReportCardPilotDto> PreviewReportCardAsync(ReportCardPilotInput input);
     Task<ReportCardPilotDto> PublishReportCardAsync(PublishReportCardPilotInput input);

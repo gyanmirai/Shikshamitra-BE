@@ -147,17 +147,43 @@ public sealed class StudentPortalLoginApi_Tests(ShikshaMitraApiTestFactory facto
 		unconfirmed.Status.ShouldBe(HttpStatusCode.BadRequest);
 		unconfirmed.Body.GetProperty("error_description").GetString().ShouldBe("RequiresConfirmUser");
 		unconfirmed.Body.TryGetProperty("changePasswordToken", out _).ShouldBeFalse();
-		// Exercise the legacy temporary-password journey for a previously verified mailbox.
 		await InTenantAsync(async services =>
 		{
-			var users = services.GetRequiredService<IdentityUserManager>();
-			var user = await users.GetByIdAsync(userId);
-			user.SetEmailConfirmed(true);
-			(await users.UpdateAsync(user)).Succeeded.ShouldBeTrue();
+			var link = await services.GetRequiredService<IRepository<StudentPortalAccountLink, Guid>>()
+				.GetAsync(x => x.UserId == userId && x.StudentId == studentId);
+			var deliveries = services.GetRequiredService<IRepository<StudentCredentialEmailRequest, Guid>>();
+			var pending = new StudentCredentialEmailRequest(Guid.NewGuid(), tenantId, Guid.NewGuid(), studentId,
+				link.Id, userId, "student", email, Guid.Parse(TestAuthHandler.TestUserId), DateTime.UtcNow);
+			var differentEmail = new StudentCredentialEmailRequest(Guid.NewGuid(), tenantId, Guid.NewGuid(), studentId,
+				link.Id, userId, "student", "other-owner@example.test", Guid.Parse(TestAuthHandler.TestUserId), DateTime.UtcNow);
+			differentEmail.Claim(DateTime.UtcNow);
+			differentEmail.Sent(DateTime.UtcNow);
+			await deliveries.InsertManyAsync([pending, differentEmail], true);
 		});
+		var pendingConfirmation = await TokenAsync(client, clientId, email, "Initial-Test-Secret-29!");
+		pendingConfirmation.Body.GetProperty("error_description").GetString().ShouldBe("RequiresConfirmUser");
+		pendingConfirmation.Body.TryGetProperty("changePasswordToken", out _).ShouldBeFalse();
+		// The unconfirmed account must have a matching, successfully sent onboarding credential.
+		await InTenantAsync(async services =>
+		{
+			var link = await services.GetRequiredService<IRepository<StudentPortalAccountLink, Guid>>()
+				.GetAsync(x => x.UserId == userId && x.StudentId == studentId);
+			var user = await services.GetRequiredService<IdentityUserManager>().GetByIdAsync(userId);
+			user.LastPasswordChangeTime.ShouldNotBeNull();
+			var delivery = new StudentCredentialEmailRequest(Guid.NewGuid(), tenantId, Guid.NewGuid(), studentId,
+				link.Id, userId, "student", email, Guid.Parse(TestAuthHandler.TestUserId), user.LastPasswordChangeTime!.Value.UtcDateTime.AddSeconds(-1));
+			delivery.Claim(DateTime.UtcNow);
+			delivery.Sent(DateTime.UtcNow);
+			await services.GetRequiredService<IRepository<StudentCredentialEmailRequest, Guid>>().InsertAsync(delivery, true);
+		});
+		var wrongAfterDelivery = await TokenAsync(client, clientId, email, "Wrong-Test-Secret-29!");
+		wrongAfterDelivery.Body.TryGetProperty("changePasswordToken", out _).ShouldBeFalse();
 		var initial = await TokenAsync(client, clientId, email, "Initial-Test-Secret-29!");
 		initial.Status.ShouldBe(HttpStatusCode.BadRequest);
 		initial.Body.GetProperty("error_description").GetString().ShouldBe("ShouldChangePasswordOnNextLogin");
+		initial.Body.TryGetProperty("access_token", out _).ShouldBeFalse();
+		await InTenantAsync(async services =>
+			(await services.GetRequiredService<IdentityUserManager>().GetByIdAsync(userId)).EmailConfirmed.ShouldBeFalse());
 		var changeToken = initial.Body.GetProperty("changePasswordToken").GetString()!;
 		var changed = await TokenAsync(client, clientId, email, "Initial-Test-Secret-29!", new()
 		{

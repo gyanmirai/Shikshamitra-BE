@@ -20,6 +20,63 @@ namespace ShikshaMitra.Academic.Examination.Results;
 public partial class ExamResultAppService
 {
     [Authorize(Permission.View)]
+    public async Task<byte[]> DownloadStudentResultPdfAsync(Guid examId, Guid studentId, Guid? divisionId = null)
+    {
+        var student = await studentRepository.GetAsync(studentId);
+        var input = new ReportCardPilotInput { ExamId = examId, StudentId = studentId,
+            DivisionId = divisionId ?? student.DivisionId ?? Guid.Empty };
+        var (exam, header, detail) = await ReadReportCardSourceAsync(input);
+        return await RenderResultPdfAsync(exam, header, detail, student);
+    }
+
+    [Authorize(Permission.View)]
+    public async Task<byte[]> DownloadReportCardPdfAsync(ReportCardPilotInput? input)
+    {
+        if (input == null) return ReportCardPilotPdfRenderer.Render(ReportCardPilotBuilder.Demo(), null);
+        var (exam, header, detail) = await ReadReportCardSourceAsync(input);
+        var year = await ReadPdfAcademicYearAsync(exam);
+        if (detail.ReportCardJson is not null)
+            return ReportCardPilotPdfRenderer.Render(ReportCardPilotBuilder.Read(detail.ReportCardJson), detail.ReportCardPublishedAt, year);
+        var (card, _) = await BuildReportCardAsync(exam, header, detail, input.Remarks);
+        return ReportCardPilotPdfRenderer.Render(card, null, year);
+    }
+
+    // Called only after the mobile result service has resolved the linked student,
+    // verified the year/division and established that this result is released.
+    internal async Task<byte[]> RenderReleasedResultPdfAsync(Guid examId, Guid headerId, Guid studentId, Guid divisionId)
+    {
+        var exam = await examRepository.GetAsync(examId, includeDetails: true);
+        var header = await resultHeaderRepository.GetAsync(headerId);
+        var detail = await resultDetailRepository.FirstOrDefaultAsync(item => item.TenantId == CurrentTenant.Id &&
+            item.ResultHeaderId == headerId && item.ExamId == examId && item.DivisionId == divisionId &&
+            item.StudentId == studentId) ?? throw new EntityNotFoundException(typeof(ExamResultDetail));
+        if (exam.TenantId != CurrentTenant.Id || header.TenantId != CurrentTenant.Id ||
+            header.ExamId != examId || header.DivisionId != divisionId ||
+            header.Status is not (ExamResultStatus.Published or ExamResultStatus.Frozen) ||
+            detail.ResultStatus == ExamStudentResultStatus.Withheld)
+            throw new AbpAuthorizationException();
+        var student = await studentRepository.GetAsync(studentId);
+        return await RenderResultPdfAsync(exam, header, detail, student);
+    }
+
+    private async Task<byte[]> RenderResultPdfAsync(Exam exam, ExamResultHeader header, ExamResultDetail detail,
+        ShikshaMitra.Students.Student student)
+    {
+        var year = await ReadPdfAcademicYearAsync(exam);
+        if (detail.ReportCardJson is not null)
+            return ReportCardPilotPdfRenderer.Render(ReportCardPilotBuilder.Read(detail.ReportCardJson), detail.ReportCardPublishedAt, year);
+
+        var released = header.Status is ExamResultStatus.Published or ExamResultStatus.Frozen;
+        var view = (await ReadStudentResultDetailsAsync(exam, student, detail, releasedOnly: released)).View;
+        view.AttendancePercentage = await ReadResultAttendanceAsync(exam, detail);
+        return ReportCardPilotPdfRenderer.RenderResult(view, CurrentTenant.Name ?? "School", year, header.PublishedOn);
+    }
+
+    private async Task<string?> ReadPdfAcademicYearAsync(Exam exam) =>
+        await AsyncExecuter.FirstOrDefaultAsync((await standardRepository.GetQueryableAsync())
+            .Where(standard => standard.Id == exam.StandardId && standard.TenantId == CurrentTenant.Id)
+            .Select(standard => standard.EducationMediumStage.EducationMedium.EducationBoard.AcademicYear.Name));
+    [Authorize(Permission.View)]
     public Task<ReportCardPilotDto> GetReportCardDemoAsync() =>
         Task.FromResult(new ReportCardPilotDto(ReportCardPilotBuilder.Demo(), null, null, false, []));
 

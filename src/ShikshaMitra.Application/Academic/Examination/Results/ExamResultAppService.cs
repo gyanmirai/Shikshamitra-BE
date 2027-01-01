@@ -679,7 +679,7 @@ public partial class ExamResultAppService(
     }
 
     private async Task<(StudentResultViewDto View, ICollection<GradeRange>? GradeRanges, double ScaleTotal)> ReadStudentResultDetailsAsync(
-        Exam exam, Student student, ExamResultDetail detail, bool includeReportCardPapers = false)
+        Exam exam, Student student, ExamResultDetail detail, bool includeReportCardPapers = false, bool releasedOnly = false)
     {
         var examId = exam.Id;
         var studentId = student.Id;
@@ -688,7 +688,7 @@ public partial class ExamResultAppService(
         var totalStudentsCount = (int)await resultDetailRepository.CountAsync(
             item => item.ResultHeaderId == detail.ResultHeaderId);
         var marks = await examMarkRepository.GetListAsync(
-            mark => mark.ExamId == examId && mark.StudentId == studentId && mark.DivisionId == detail.DivisionId);
+            mark => mark.ExamId == examId && mark.StudentId == studentId && mark.DivisionId == detail.DivisionId && (!releasedOnly || mark.IsPublished));
 
         var applicableSubjectIdsByStudent = await subjectApplicabilityResolver.ResolveAsync(exam, [student]);
         await enrollmentEligibility.RemoveLatePapersAsync(exam, detail.DivisionId,

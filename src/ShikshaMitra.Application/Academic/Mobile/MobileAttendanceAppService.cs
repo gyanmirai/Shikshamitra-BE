@@ -76,7 +76,7 @@ public class MobileAttendanceAppService(MobileAcademicContextAppService context,
 			var inside = date >= p.Year.StartDate.Date && date <= p.Year.EndDate.Date;
 			var status = !inside ? "notMarkedYet" : closed != null ? "holiday" : entry?.ApprovedLeaveId != null || leave?.Status == StudentLeaveStatusEnum.Approved ? "approvedLeave" :
 				entry?.Status == AttendanceStatus.Absent ? "absent" : entry?.Status == AttendanceStatus.Present ? entry.HalfDay ? "halfDay" : entry.Late ? "late" : "present" : "notMarkedYet";
-			result.Add(new(DateOnly.FromDateTime(date), status, inside ? leave?.Id : null, inside ? closed?.Title ?? entry?.Remarks : null, inside ? entry?.GuardianAbsenceReason : null));
+			result.Add(new(DateOnly.FromDateTime(date), status, inside ? leave?.Id : null, inside ? closed?.Title ?? entry?.Remarks : null, inside ? entry?.GuardianAbsenceReason : null, inside ? entry?.GuardianAbsenceCategory : null));
 		}
 		return result;
 	}
@@ -88,9 +88,9 @@ public class MobileAttendanceAppService(MobileAcademicContextAppService context,
 		var value = date.ToDateTime(TimeOnly.MinValue);
 		if (value < p.Year.StartDate.Date || value > p.Year.EndDate.Date) throw MobileAcademicContextAppService.Invalid("The date must be inside the academic year.");
 		var entry = (await ReadEntriesAsync(p, value, value)).SingleOrDefault()?.Entry ?? throw new EntityNotFoundException(typeof(AttendanceEntry));
-		entry.SetGuardianAbsenceReason(input.Reason);
+		entry.SetGuardianAbsenceReason(input.Reason, input.Category);
 		await entries.UpdateAsync(entry, autoSave: true);
-		return new(date, "absent", entry.ApprovedLeaveId, entry.Remarks, entry.GuardianAbsenceReason);
+		return new(date, "absent", entry.ApprovedLeaveId, entry.Remarks, entry.GuardianAbsenceReason, entry.GuardianAbsenceCategory);
 	}
 
 	public async Task<List<MobileLeaveTypeDto>> GetLeaveTypesAsync(MobileAcademicInput input)

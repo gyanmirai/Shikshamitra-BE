@@ -15,14 +15,16 @@ internal static class StudentCredentialEmailTemplate
 		var school = string.IsNullOrWhiteSpace(state.SchoolName) ? "Your school" : state.SchoolName;
 		var greeting = string.IsNullOrWhiteSpace(user.Name) ? "Hello," : "Hello " + user.Name + ",";
 		var passwordRow = password == null ? "" : DetailRow("Temporary password", password, secret: true);
+		var requiresSetup = initialSetupPending && !user.EmailConfirmed;
 		var accountHelp = password != null
-			? "Change your temporary password when you first sign in."
+			? requiresSetup
+				? "Sign in with your temporary password and create a new password when prompted. Use the secure setup link if you need help signing in."
+				: "Change your temporary password when you first sign in."
 			: initialSetupPending
 				? "Your account needs email verification and password setup. Use the secure setup link before signing in."
 				: "Use your existing password. Linking another child does not change your account credentials.";
-		// Recovery-only messages must remain actionable when no temporary password can be resent.
-		// The normal credential email has the approved store badge instead of a verification CTA.
-		var recovery = password == null && Uri.TryCreate(resetUrl, UriKind.Absolute, out var uri) &&
+		// Keep the protected setup link available if direct first login cannot complete.
+		var recovery = (requiresSetup || password == null) && Uri.TryCreate(resetUrl, UriKind.Absolute, out var uri) &&
 			(uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp)
 			? $"<p style=\"margin:12px 0 0;font-size:14px;line-height:22px;\"><a href=\"{Encode(resetUrl)}\" style=\"color:#007867;text-decoration:underline;\">{(initialSetupPending ? "Open secure setup link" : "Reset your password")}</a></p>"
 			: "";

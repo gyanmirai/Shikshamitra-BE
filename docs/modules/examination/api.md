@@ -79,6 +79,17 @@ Apply the `TrackExamMarksSubmitter` migration before serving these APIs. Existin
 
 Each row contains `subjectId`, `subjectName`, `requiredEntries`, `marksEntered`, `recordedAbsences`, `otherAttendance`, `missingEntries`, `awaitingReview`, and `workflowStatus`. Zero is a valid mark. Recorded absence, medical leave, and exemption complete the entry. A blank entry for a present student counts as missing and blocks result generation. `awaitingReview` counts completed entries for a subject whose marks are submitted or under verification. Its count overlaps the completed-entry columns.
 
+## Result PDF
+
+The result and report-card PDF endpoints return `application/pdf` with no-store caching and require Result Creation View. They use the existing exam, division, student and tenant scope.
+
+| Method | Route | Input |
+|---|---|---|
+| GET | `/api/academics/results/student-details/pdf` | `examId`, `studentId`, optional `divisionId` |
+| GET | `/api/academics/results/report-card-pilot/demo/pdf` | None |
+| POST | `/api/academics/results/report-card-pilot/pdf` | Exam, division, student and optional remarks |
+
+The server renders the Learner Passport document for web and mobile. A published report card uses its stored snapshot, including grouped subjects and remarks. An ordinary released exam result uses the scoped result details and released marks. Mobile downloads retain the linked-student and enrolled-year checks described in the [mobile academics API](../mobile-academics/api.md).
 ## Report card pilot
 
 The routes under `/api/academics/results/report-card-pilot` use Result Creation View. `GET /demo` returns synthetic data for one Class 9 term card. `POST /preview` accepts `examId`, `divisionId`, `studentId`, and optional `remarks`. It reads a generated result within the existing tenant and exam scope and returns the card, any publication blockers, and a preview token when the user can publish. Remarks are limited to 500 characters.

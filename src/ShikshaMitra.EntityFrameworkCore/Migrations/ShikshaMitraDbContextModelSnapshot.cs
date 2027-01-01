@@ -31013,6 +31013,9 @@ namespace ShikshaMitra.Migrations
                     b.Property<bool?>("ExpectedAtSubmission")
                         .HasColumnType("boolean");
 
+                    b.Property<string>("GuardianAbsenceCategory")
+                        .HasColumnType("text");
+
                     b.Property<string>("GuardianAbsenceReason")
                         .HasColumnType("text");
 

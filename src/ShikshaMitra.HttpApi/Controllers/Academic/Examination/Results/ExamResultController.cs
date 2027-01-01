@@ -90,6 +90,11 @@ public class ExamResultController(
         return await examResultAppService.GetStudentResultDetailsAsync(examId, studentId, divisionId);
     }
 
+    [HttpGet("student-details/pdf")]
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.Examination_ResultCreation.View)]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> DownloadStudentResultPdfAsync([FromQuery] Guid examId, [FromQuery] Guid studentId, [FromQuery] Guid? divisionId = null) =>
+        File(await examResultAppService.DownloadStudentResultPdfAsync(examId, studentId, divisionId), "application/pdf", "report-card.pdf");
     [HttpGet("students")]
     [Authorize(ShikshaMitraSubmodulePermissions.Academics.Examination_ResultCreation.View)]
     public Task<List<StudentResultListItemDto>> GetStudentResultsAsync([FromQuery] Guid examId, [FromQuery] Guid divisionId)

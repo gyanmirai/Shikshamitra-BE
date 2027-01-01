@@ -11,6 +11,34 @@ public class StudentCredentialEmailRequest_Tests
 	private static StudentCredentialEmailRequest NewRequest() => new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
 		Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "guardian", "parent@example.test", Guid.NewGuid(), Now);
 	[Fact]
+	public void Only_the_delivered_password_version_can_be_used_for_first_login()
+	{
+		var row = NewRequest();
+		var passwordChanged = new DateTimeOffset(Now.AddMinutes(-1));
+		row.Claim(Now);
+		row.RecordCredentialDelivery(passwordChanged);
+		row.MatchesDeliveredTemporaryPassword(passwordChanged).ShouldBeFalse();
+		row.Sent(Now);
+		row.MatchesDeliveredTemporaryPassword(passwordChanged).ShouldBeTrue();
+		row.MatchesDeliveredTemporaryPassword(passwordChanged.AddMinutes(1)).ShouldBeFalse();
+		row.Requeue(Guid.NewGuid(), Now.AddMinutes(2));
+		row.Claim(Now.AddMinutes(2));
+		row.RecordCredentialDelivery(null);
+		row.Sent(Now.AddMinutes(2));
+		row.MatchesDeliveredTemporaryPassword(passwordChanged).ShouldBeFalse();
+	}
+
+	[Fact]
+	public void Historical_first_send_requires_a_password_version_older_than_the_send()
+	{
+		var row = NewRequest(); row.Claim(Now); row.Sent(Now.AddMinutes(1));
+		row.MatchesDeliveredTemporaryPassword(new DateTimeOffset(Now.AddSeconds(1))).ShouldBeTrue();
+		row.MatchesDeliveredTemporaryPassword(new DateTimeOffset(Now.AddMinutes(-1))).ShouldBeFalse();
+		row.MatchesDeliveredTemporaryPassword(new DateTimeOffset(Now.AddMinutes(2))).ShouldBeFalse();
+		row.MatchesDeliveredTemporaryPassword(null).ShouldBeFalse();
+	}
+
+	[Fact]
 	public void A_durable_claim_cannot_be_claimed_twice()
 	{
 		var row = NewRequest(); row.Claim(Now);

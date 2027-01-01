@@ -12,6 +12,7 @@ public class StudentRecordDetailsDto
 {
 	public Guid StudentId { get; set; }
 	public string RecordsAccess { get; set; } = "Full";
+	public string? StudentEmail { get; set; }
 	public List<StudentRecordStructuredSectionDto> StructuredSections { get; set; } = [];
 	public bool CustomDetailsMasked { get; set; }
 	public bool CustomDetailsEditable { get; set; }

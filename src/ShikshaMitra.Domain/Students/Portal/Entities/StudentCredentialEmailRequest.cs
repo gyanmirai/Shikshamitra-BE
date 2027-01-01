@@ -84,6 +84,19 @@ public class StudentCredentialEmailRequest : FullAuditedAggregateRoot<Guid>, IMu
 	}
 	public void SetInitialPassword(string encryptedPassword) => EncryptedInitialPassword = encryptedPassword;
 	public void ClearInitialPassword() => EncryptedInitialPassword = null;
+	private const string DeliveredPasswordVersion = "DeliveredTemporaryPasswordChangedAt";
+	public void RecordCredentialDelivery(DateTimeOffset? temporaryPasswordChangedAt) =>
+		ExtraProperties[DeliveredPasswordVersion] = temporaryPasswordChangedAt?.UtcTicks.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty;
+	public bool MatchesDeliveredTemporaryPassword(DateTimeOffset? passwordChangedAt)
+	{
+		if (!passwordChangedAt.HasValue || Status != "Sent" || !SentAt.HasValue || IsExistingParentHelp() || SentAt < RequestedAt)
+			return false;
+		if (ExtraProperties.TryGetValue(DeliveredPasswordVersion, out var version))
+			return string.Equals(version?.ToString(), passwordChangedAt.Value.UtcTicks.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+		// Historical first-attempt sends predate the explicit password-delivery marker.
+		return AttemptCount == 1 && passwordChangedAt.Value.UtcDateTime >= RequestedAt &&
+			passwordChangedAt.Value.UtcDateTime <= SentAt.Value;
+	}
 	public void Sent(DateTime now)
 	{
 		Status = "Sent"; SentAt = now; Message = "Email accepted by the configured sender.";

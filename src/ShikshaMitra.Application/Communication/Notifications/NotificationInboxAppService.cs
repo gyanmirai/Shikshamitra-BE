@@ -48,6 +48,7 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Lazy
 		public required string EventKey { get; init; }
 		public Guid? CampaignId { get; init; }
 		public CommunicationImportanceLevel? AnnouncementPriority { get; init; }
+		public bool FamilyStudentScoped { get; init; }
 	}
 
 	private sealed class InboxEntry
@@ -60,6 +61,7 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Lazy
 		public bool HasAnnouncementDocuments { get; init; }
 		public bool RequiresAcknowledgement { get; init; }
 		public CommunicationImportanceLevel? AnnouncementPriority { get; init; }
+		public bool FamilyStudentScoped { get; init; }
 	}
 
 	public virtual async Task<PagedResultDto<NotificationInboxItemDto>> GetListAsync(GetNotificationInboxInput input, CancellationToken cancellationToken = default)
@@ -259,6 +261,10 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Lazy
 		var isSuggestionFeedback = row.SourceType == NotificationInboxItem.SuggestionFeedbackSource;
 		var isTransportRequestMessage = row.SourceType == NotificationInboxItem.TransportRequestMessageSource;
 		var isTransportRiderNotice = row.StudentId.HasValue && TransportNotificationEventKeys.IsGuardianSource(row.SourceType);
+		// The owned-list query has already revalidated the active family association.
+		// Only expose source IDs which have a corresponding mobile academic record.
+		var academicSource = entry.FamilyStudentScoped && row.SourceId != Guid.Empty &&
+			IsMobileAcademicSource(row.SourceType, entry.EventKey);
 		var link = entry.HasAnnouncementDocuments
 			? $"/dashboard?openNotifications=1&announcementDocuments={row.Id:D}"
 			: SafeLink(row.RelativeLink);
@@ -268,10 +274,10 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Lazy
 			HasAnnouncementDocuments = entry.HasAnnouncementDocuments,
 			Category = isDirectNotice ? row.SourceType : GetCategory(entry.EventKey),
 			AnnouncementPriority = entry.AnnouncementPriority?.ToString(),
-			SourceType = studentSource || isLifecycle || financeSource || isAppointment || isSuggestionFeedback || isTransportRequestMessage || isTransportRiderNotice ? row.SourceType : null,
-			SourceId = studentSource || isLifecycle || financeSource || isAppointment || isSuggestionFeedback || isTransportRequestMessage || isTransportRiderNotice ? row.SourceId : null,
-			StudentId = studentSource || financeSource || isAppointment || isTransportRequestMessage || isTransportRiderNotice ? row.StudentId : null,
-			EventKey = hasGuardianRecord || isDigest || isLifecycle || financeSource || financeAuditEvent || isTransportRiderNotice ? entry.EventKey : null,
+			SourceType = studentSource || isLifecycle || financeSource || isAppointment || isSuggestionFeedback || isTransportRequestMessage || isTransportRiderNotice || academicSource ? row.SourceType : null,
+			SourceId = studentSource || isLifecycle || financeSource || isAppointment || isSuggestionFeedback || isTransportRequestMessage || isTransportRiderNotice || academicSource ? row.SourceId : null,
+			StudentId = studentSource || financeSource || isAppointment || isTransportRequestMessage || isTransportRiderNotice || entry.FamilyStudentScoped ? row.StudentId : null,
+			EventKey = hasGuardianRecord || isDigest || isLifecycle || financeSource || financeAuditEvent || isTransportRiderNotice || academicSource ? entry.EventKey : null,
 			SchoolDate = hasGuardianRecord ? (entry.AttendanceDate, entry.LeaveStart) switch
 			{
 				(DateTime date, _) => DateOnly.FromDateTime(date),
@@ -280,6 +286,11 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Lazy
 			} : null
 		};
 	}
+
+	private static bool IsMobileAcademicSource(string sourceType, string eventKey) =>
+		(sourceType is "Academic.Homework" or "Academic.Assignment" or "Academic.Exam" or
+			"Academic.Result" or "Academic.Timetable" or "Academic.Calendar") &&
+		eventKey.StartsWith(sourceType + ".", StringComparison.Ordinal);
 
 	private string? GetCategory(string eventKey) => Categories.GetValueOrDefault(eventKey);
 
@@ -302,6 +313,7 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Lazy
 			Item = x.Item,
 			EventKey = x.EventKey,
 			AnnouncementPriority = x.AnnouncementPriority,
+			FamilyStudentScoped = x.FamilyStudentScoped,
 			AttendanceDate = x.Item.SourceType == StudentNotificationEventKeys.AttendanceSource && x.Item.StudentId.HasValue
 				? days.Where(day => day.Id == x.Item.SourceId && day.TenantId == x.Item.TenantId && day.IsSubmitted && !day.IsDeleted)
 					.Select(day => (DateTime?) day.Date).FirstOrDefault()
@@ -422,7 +434,9 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Lazy
 									  (item.SourceType == NotificationCampaignTypes.AcademicTemplateTestSource ? !item.StudentId.HasValue :
 									   revision.IsPublished && (revision.RecipientKind == "Guardian" ? item.StudentId.HasValue && guardians.Contains(item.StudentId.Value) :
 									   revision.RecipientKind == "StudentAccount" ? item.StudentId.HasValue && self.Contains(item.StudentId.Value) : true))
-								  select new OwnedItem { Item = item, EventKey = revision.EventKey, CampaignId = dispatch.CampaignId, AnnouncementPriority = null };
+								  select new OwnedItem { Item = item, EventKey = revision.EventKey, CampaignId = dispatch.CampaignId, AnnouncementPriority = null,
+									  FamilyStudentScoped = owner.IsVerifiedPortalAccount && item.StudentId.HasValue &&
+										  (revision.RecipientKind == "Guardian" || revision.RecipientKind == "StudentAccount") };
 			branches.Add(dispatchedItems);
 		}
 
@@ -441,7 +455,8 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Lazy
 									Item = item,
 									EventKey = NotificationInboxItem.AnnouncementSource,
 									CampaignId = campaign.Id,
-									AnnouncementPriority = campaign.ImportanceLevel
+									AnnouncementPriority = campaign.ImportanceLevel,
+									FamilyStudentScoped = owner.IsVerifiedPortalAccount && item.StudentId.HasValue
 								};
 			branches.Add(announcements);
 		}
@@ -455,7 +470,8 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Lazy
 									  (!item.StudentId.HasValue || owner.IsVerifiedPortalAccount &&
 										  (item.ContextKey == "student" && self.Contains(item.StudentId.Value) ||
 										   item.ContextKey == "guardian" && guardians.Contains(item.StudentId.Value)))
-								  select new OwnedItem { Item = item, EventKey = NotificationInboxItem.SchoolScheduleSource, CampaignId = null, AnnouncementPriority = null };
+								  select new OwnedItem { Item = item, EventKey = NotificationInboxItem.SchoolScheduleSource, CampaignId = null, AnnouncementPriority = null,
+								  FamilyStudentScoped = owner.IsVerifiedPortalAccount && item.StudentId.HasValue };
 			branches.Add(scheduleNotices);
 		}
 
@@ -468,7 +484,7 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Lazy
 										 appointment.TenantId == owner.TenantId && appointment.RequesterId == owner.UserId &&
 										 item.StudentId == appointment.StudentId && owner.IsVerifiedPortalAccount &&
 										 item.ContextKey == "guardian" && guardians.Contains(appointment.StudentId)
-									 select new OwnedItem { Item = item, EventKey = NotificationInboxItem.AppointmentSource, CampaignId = null, AnnouncementPriority = null };
+									 select new OwnedItem { Item = item, EventKey = NotificationInboxItem.AppointmentSource, CampaignId = null, AnnouncementPriority = null, FamilyStudentScoped = true };
 			branches.Add(appointmentNotices);
 		}
 
@@ -479,7 +495,7 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Lazy
 									join suggestion in suggestions on item.SourceId equals suggestion.Id
 									where item.DispatchId == null && item.SourceType == NotificationInboxItem.SuggestionFeedbackSource &&
 										suggestion.TenantId == owner.TenantId && suggestion.SenderId == owner.UserId
-									select new OwnedItem { Item = item, EventKey = NotificationInboxItem.SuggestionFeedbackSource, CampaignId = null, AnnouncementPriority = null };
+									select new OwnedItem { Item = item, EventKey = NotificationInboxItem.SuggestionFeedbackSource, CampaignId = null, AnnouncementPriority = null, FamilyStudentScoped = false };
 			branches.Add(suggestionNotices);
 		}
 		var hasTransportMessages = unreadKinds != null ? Includes(NotificationInboxItem.TransportRequestMessageSource) : await AsyncExecuter.AnyAsync(ownerItems.Where(item =>
@@ -502,7 +518,7 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Lazy
 			branches.Add(from item in messageItems
 				join message in staffMessages on item.SourceId equals message.Id
 				where item.ContextKey == "staff" && item.StudentId == message.StudentId
-				select new OwnedItem { Item = item, EventKey = NotificationInboxItem.TransportRequestMessageSource, CampaignId = null, AnnouncementPriority = null });
+				select new OwnedItem { Item = item, EventKey = NotificationInboxItem.TransportRequestMessageSource, CampaignId = null, AnnouncementPriority = null, FamilyStudentScoped = false });
 		}
 		if (owner.IsVerifiedPortalAccount && (unreadKinds == null || unreadKinds.Any(kind =>
 			kind.DirectSource == NotificationInboxItem.TransportRequestMessageSource && !kind.StaffMessage)))
@@ -516,7 +532,7 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Lazy
 				where item.StudentId == message.StudentId &&
 					(item.ContextKey == "guardian" && guardians.Contains(message.StudentId) ||
 					 item.ContextKey == "student" && (self.Contains(message.StudentId) || Enumerable.Contains(transportSelfIds, message.StudentId)))
-				select new OwnedItem { Item = item, EventKey = NotificationInboxItem.TransportRequestMessageSource, CampaignId = null, AnnouncementPriority = null });
+				select new OwnedItem { Item = item, EventKey = NotificationInboxItem.TransportRequestMessageSource, CampaignId = null, AnnouncementPriority = null, FamilyStudentScoped = true });
 		}
 		return branches;
 	}

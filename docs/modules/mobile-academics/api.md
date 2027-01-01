@@ -192,6 +192,8 @@ timetable occurrence, chapter author, or homework creator.
 | GET | `/syllabus/chapters/{id}` |
 | GET | `/syllabus/chapters/{chapterId}/resources/{resourceId}/download` |
 
+The guardian absence-reason PUT accepts `reason` (required, up to 500 characters) and optional `category` (`medical`, `family`, `travel`, `personal`, or `other`). The calendar and PUT response expose the saved explanation as `reason` and its category as `reasonCategory`. Legacy records may have a null category, and older clients omitting the category preserve any previously selected category.
+
 ## Exam prefix: `/api/mobile/v1/exams`
 
 `examDate` is a school calendar date. `startTime` and `endTime` encode Asia/Kolkata
@@ -254,6 +256,8 @@ Without `subjectId`, the existing complete exam and result list contracts apply.
 | GET | `/{id}` |
 | GET | `/{id}/subjects/{subjectId}` |
 | GET | `/{id}/report-card/download` |
+
+Report downloads return the server-generated Learner Passport PDF using the same renderer as the web result export. The linked student and enrolled academic year remain required. Published report cards use their saved snapshot, and ordinary released results use the same document layout. The app can preview and export the response bytes directly.
 
 ## Write contracts
 

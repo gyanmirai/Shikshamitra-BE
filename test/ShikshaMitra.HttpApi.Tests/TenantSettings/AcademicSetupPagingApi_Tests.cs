@@ -207,6 +207,8 @@ public class AcademicSetupPagingApi_Tests(AcademicSetupPagingFactory factory) : 
 		await factory.SetScopeAsync(branch);
 		var hidden = (await client.GetFromJsonAsync<PagedResultDto<JsonElement>>(lookup))!.Items.Single();
 		hidden.GetProperty("divisionBookingConflict").GetString().ShouldBe("Room already booked for another division");
+		var scopedRoom = (await client.GetFromJsonAsync<RoomDto>($"/api/app/room/{room}"))!;
+		scopedRoom.AssignedDivisions.ShouldNotContain(division => division.DivisionId == owner.Id);
 		await factory.SetScopeAsync(null);
 
 		var availability = "/api/academics/timetable/room-availability?date=2026-12-07&weeklyTimetableDay=Monday&includeOccupied=true";
@@ -233,9 +235,19 @@ public class AcademicSetupPagingApi_Tests(AcademicSetupPagingFactory factory) : 
 		(await client.GetFromJsonAsync<StandardDto>($"/api/app/standard/{afternoonClass}"))!.ShiftId.ShouldBe(afternoon);
 		(await client.GetFromJsonAsync<ShiftManagementDto>($"/api/app/shift-management/{afternoon}"))!.StartTime.ShouldBe(new TimeOnly(12, 0));
 
-		var edited = await client.PutAsJsonAsync($"/api/app/division/{owner.Id}", assignment with { name = "Renamed room owner" });
+		var edited = await client.PutAsJsonAsync($"/api/app/division/{owner.Id}", assignment with { name = "Renamed room owner", strength = 35 });
 		edited.EnsureSuccessStatusCode();
-		(await edited.Content.ReadFromJsonAsync<DivisionDto>())!.Strength.ShouldBe(20);
+		(await edited.Content.ReadFromJsonAsync<DivisionDto>())!.Strength.ShouldBe(35);
+		var updatedRoom = (await client.GetFromJsonAsync<RoomDto>($"/api/app/room/{room}"))!;
+		updatedRoom.Capacity.ShouldBe(20);
+		updatedRoom.AssignedDivisions.Single(division => division.DivisionId == owner.Id).Strength.ShouldBe(35);
+		var roomList = (await client.GetFromJsonAsync<PagedResultDto<RoomDto>>("/api/app/room?filter=Capacity%20classroom"))!;
+		roomList.Items.Single().AssignedDivisions.Single(division => division.DivisionId == owner.Id).Strength.ShouldBe(35);
+		var updatedDivision = (await client.GetFromJsonAsync<DivisionDto>($"/api/app/division/{owner.Id}"))!;
+		updatedDivision.RoomId.ShouldBe(room.ToString());
+		using var reduced = await client.PutAsJsonAsync($"/api/app/division/{owner.Id}", assignment with { name = "Renamed room owner", strength = 15 });
+		reduced.EnsureSuccessStatusCode();
+		(await client.GetFromJsonAsync<RoomDto>($"/api/app/room/{room}"))!.AssignedDivisions.Single(division => division.DivisionId == owner.Id).Strength.ShouldBe(15);
 		(await client.PostAsJsonAsync("/api/app/division", assignment with { standardId = anotherYear.StandardId })).EnsureSuccessStatusCode();
 	}
 

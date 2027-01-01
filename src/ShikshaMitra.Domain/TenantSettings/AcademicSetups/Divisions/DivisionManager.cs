@@ -65,10 +65,7 @@ public class DivisionManager(IDivisionRepository divisionRepository, IGuidGenera
 		newName = newName.Trim();
 
 		var roomId = roomNumber == null ? division.RoomId : await ResolveRoomAsync(roomNumber);
-		if (roomNumber != null)
-			newStrength = await GetAssignmentStrengthAsync(division.StandardId, roomId, newStrength, division);
-		else
-			ValidateManualStrength(newStrength, division);
+		newStrength = await GetAssignmentStrengthAsync(division.StandardId, roomId, newStrength, division);
 		if (division.Name == newName && division.Strength == newStrength
 			&& (roomNumber == null || (division.RoomNumber == roomNumber && division.RoomId == roomId)))
 		{
@@ -128,10 +125,10 @@ public class DivisionManager(IDivisionRepository divisionRepository, IGuidGenera
 			.Where(x => x.Id == id && x.TenantId == tenantId).Select(x => (int?)x.Capacity));
 		if (capacity is null)
 			throw new BusinessException(TenantSettingsDomainErrorCodes.InvalidDivisionRoom, "Select a room belonging to this school.");
+		if (division?.RoomId == id) return strength;
 		if (capacity <= 0)
 			throw new BusinessException(TenantSettingsDomainErrorCodes.InvalidDivisionRoom, "Select a room with a positive capacity.");
-		if (division?.RoomId != id)
-			await bookings.EnsureRoomAvailableAsync(standardId, id, division?.Id);
+		await bookings.EnsureRoomAvailableAsync(standardId, id, division?.Id);
 		return capacity.Value;
 	}
 

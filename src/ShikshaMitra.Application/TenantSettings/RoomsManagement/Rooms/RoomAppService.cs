@@ -101,6 +101,7 @@ public partial class RoomAppService : CrudAppService<Room, RoomDto, Guid, GetRoo
 		dto.FloorName = floor?.FloorName;
 		dto.RoomTypeName = roomType?.RoomTypeName;
 
+		await PopulateAssignedDivisionsAsync([dto]);
 		return dto;
 	}
 

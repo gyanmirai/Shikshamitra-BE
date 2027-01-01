@@ -213,10 +213,19 @@ public class SalarySlipAppService_Tests : EmployeeWorkShiftTestBase
 		var details = await _employeePayrollAppService.GetPayrollDetailsAsync(employee.Id);
 		details.PayrollDetails.EpfNumber.ShouldBe("7");
 		details.PayrollDetails.BankName = "Updated test bank";
+		details.PayrollDetails.AccountHolderName = "Test employee";
+		details.PayrollDetails.AccountNumber = "1234567890";
+		details.PayrollDetails.IfscCode = "TEST0001234";
 		if (details.Earnings.Count == 0) details.Earnings.Add(new PayrollComponentDto { Name = "Legacy fixture earning", Amount = 10000 });
 		if (details.Deductions.Count == 0) details.Deductions.Add(new PayrollComponentDto { Name = "Legacy fixture deduction", Amount = 0 });
 		await _employeePayrollAppService.UpdatePayrollDetailsAsync(employee.Id, new UpdateEmployeePayrollDetailsDto
 		{ PayrollDetails = details.PayrollDetails, Earnings = details.Earnings, Deductions = details.Deductions });
+		var pending = (await _employeePayrollAppService.GetPayrollContractAsync(employee.Id)).PendingBankReview;
+		pending.ShouldNotBeNull();
+		pending.SubmittedByMe.ShouldBeTrue();
+		pending.Proposed.BankName.ShouldBe("Updated test bank");
+		using (_currentPrincipalAccessor.Change(await CreateAdminPrincipalAsync(Guid.NewGuid())))
+			await _employeePayrollAppService.ResolveBankChangeAsync(employee.Id, pending.Id, approve: true);
 		var updated = await _employeePayrollAppService.GetPayrollDetailsAsync(employee.Id);
 		updated.PayrollDetails.BankName.ShouldBe("Updated test bank");
 		updated.PayrollDetails.EpfNumber.ShouldBe("7");
@@ -1180,6 +1189,7 @@ public class SalarySlipAppService_Tests : EmployeeWorkShiftTestBase
 
 	private async Task ReviewForFinalizationAsync(Guid employeeId, string monthYear, Guid academicYearId)
 	{
+		using var reviewer = _currentPrincipalAccessor.Change(await CreateAdminPrincipalAsync(Guid.NewGuid()));
 		var previews = GetRequiredService<IPayrollPreviewRunAppService>();
 		var run = await previews.StartAsync(new StartPayrollPreviewRequest { Month = monthYear, AcademicYearId = academicYearId, Refresh = true });
 		await GetRequiredService<PayrollPreviewBackgroundJob>().ExecuteAsync(
@@ -1334,10 +1344,12 @@ public class SalarySlipAppService_Tests : EmployeeWorkShiftTestBase
 		return snapshots.Single();
 	}
 
-	private async Task<IDisposable> ChangeToAdminPrincipalAsync()
+	private async Task<IDisposable> ChangeToAdminPrincipalAsync() =>
+		_currentPrincipalAccessor.Change(await CreateAdminPrincipalAsync(Guid.Parse("2e701e62-0953-4dd3-910b-dc6cc93ccb0d")));
+
+	private async Task<ClaimsPrincipal> CreateAdminPrincipalAsync(Guid userId)
 	{
 		using var uow = _unitOfWorkManager.Begin(requiresNew: true);
-		var userId = Guid.Parse("2e701e62-0953-4dd3-910b-dc6cc93ccb0d");
 		var adminRole = (await _roleRepository.GetListAsync())
 			.FirstOrDefault(x => x.Name.Equals("admin", StringComparison.OrdinalIgnoreCase));
 		if (adminRole == null)
@@ -1360,14 +1372,14 @@ public class SalarySlipAppService_Tests : EmployeeWorkShiftTestBase
 		}
 		await uow.CompleteAsync();
 
-		return _currentPrincipalAccessor.Change(new ClaimsPrincipal(new ClaimsIdentity(new[]
+		return new ClaimsPrincipal(new ClaimsIdentity(new[]
 		{
 			new Claim(AbpClaimTypes.UserId, userId.ToString()),
 			new Claim(AbpClaimTypes.UserName, userName),
 			new Claim(AbpClaimTypes.Email, user.Email!),
 			new Claim(AbpClaimTypes.Role, adminRole.Name),
 			new Claim(AbpClaimTypes.TenantId, (_currentTenant.Id ?? Guid.Empty).ToString())
-		})));
+		}));
 	}
 
 	private async Task SeedPayrollStageScopeAsync(Guid userId, Guid stageId)

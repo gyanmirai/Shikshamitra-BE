@@ -40,7 +40,7 @@ public class PayrollMixedClose_Tests
 		(await workflow.EmployeeAsync(run.Id, advance)).NetPay.ShouldBe(19677m);
 		(await workflow.EmployeeAsync(run.Id, withheld)).NetPay.ShouldBe(31300m);
 		const string route = "/api/payroll/run";
-		await RequireSuccess(await api.PostAsJsonAsync($"{route}/reviews", new { month, previewRunId, employeeIds }));
+		await workflow.ReviewAsync(previewRunId, employeeIds, period);
 		var bankAccountId = await PayrollTestHelper.CreatePayrollBankForMonthAsync(factory, api, period);
 		var command = new { month, previewRunId, employeeIds, bankAccountId, operationId = Guid.NewGuid() };
 		using var close = await api.PostAsJsonAsync(route, command);

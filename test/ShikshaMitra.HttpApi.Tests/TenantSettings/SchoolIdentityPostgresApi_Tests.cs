@@ -86,10 +86,18 @@ public class SchoolIdentityPostgresApi_Tests
 		using var anonymous = factory.CreateClient(); anonymous.DefaultRequestHeaders.Add("X-Skip-Auth", "true");
 		(await anonymous.GetAsync(Url)).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
 		await using var sql = new NpgsqlConnection(factory.ConnectionString); await sql.OpenAsync();
-		foreach (var table in new[] { "AppAcademicTerms", "AppStudentManagementSettings", "AppStudentRollNumberAssignments" })
+		await using var retained = new NpgsqlCommand("""
+			SELECT
+				(SELECT count(*) FROM "AppAcademicTerms" WHERE "Sentinel" = 'preserve'),
+				(SELECT count(*) FROM "AppStudentManagementSettings" WHERE "Sentinel" = 'preserve'),
+				(SELECT count(*) FROM "AppStudentRollNumberAssignments" WHERE "Sentinel" = 'preserve')
+			""", sql);
+		await using (var counts = await retained.ExecuteReaderAsync())
 		{
-			await using var retained = new NpgsqlCommand($"SELECT count(*) FROM \"{table}\" WHERE \"Sentinel\" = 'preserve'", sql);
-			((long)(await retained.ExecuteScalarAsync())!).ShouldBe(1);
+			(await counts.ReadAsync()).ShouldBeTrue();
+			counts.GetInt64(0).ShouldBe(1);
+			counts.GetInt64(1).ShouldBe(1);
+			counts.GetInt64(2).ShouldBe(1);
 		}
 		await using var history = new NpgsqlCommand("SELECT count(*) FROM \"__EFMigrationsHistory\" WHERE \"MigrationId\" = '20261014053153_AddSchoolIdentity'", sql);
 		((long)(await history.ExecuteScalarAsync())!).ShouldBe(1);

@@ -242,11 +242,13 @@ internal class EsiPayrollWorkflowScenario(ShikshaMitraApiTestFactory factory) : 
 	internal Task<PayrollPreviewStatusDto> StatusAsync(Guid runId) => GetAndReadAsync<PayrollPreviewStatusDto>($"{Previews}/{runId}");
 	internal async Task<RunPayrollItem> EmployeeAsync(Guid runId, Guid id) =>
 		(await GetAndReadAsync<RunPayrollResponse>($"{Previews}/{runId}/employees?pageSize=100")).Items.Single(x => x.EmployeeId == id);
-	internal async Task ReviewAsync(Guid runId, Guid id, DateTime month)
+	internal Task ReviewAsync(Guid runId, Guid id, DateTime month) => ReviewAsync(runId, [id], month);
+
+	internal async Task ReviewAsync(Guid runId, Guid[] employeeIds, DateTime month)
 	{
 		using var reviewer = CreateClientAs(ReviewerId);
 		await RequireSuccess(await reviewer.PostAsJsonAsync("/api/payroll/run/reviews",
-		new { month = month.ToString("yyyy-MM"), previewRunId = runId, employeeIds = new[] { id } }));
+			new { month = month.ToString("yyyy-MM"), previewRunId = runId, employeeIds }));
 	}
 	internal async Task<HttpResponseMessage> LockAsync(Guid runId, Guid id, DateTime month)
 	{

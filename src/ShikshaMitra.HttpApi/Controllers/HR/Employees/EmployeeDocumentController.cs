@@ -74,6 +74,7 @@ public class EmployeeDocumentController(
 	public Task<Volo.Abp.Application.Dtos.PagedResultDto<EmployeeDocumentChecklistItemDto>> GetChecklistAsync(Guid employeeId, [FromQuery, Range(1, int.MaxValue)] int page = 1, [FromQuery, Range(1, 100)] int pageSize = 20, [FromQuery] string? search = null) =>
 		documentAppService.GetChecklistAsync(employeeId, page, pageSize, search);
 
+	[Volo.Abp.Auditing.Audited]
 	[HttpGet("{documentId:guid}")]
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View)]
 	[ProducesResponseType(typeof(FileContentResult), StatusCodes.Status200OK)]

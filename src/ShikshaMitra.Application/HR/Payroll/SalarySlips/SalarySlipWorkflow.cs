@@ -130,7 +130,7 @@ public class SalarySlipWorkflow(
 		if (salarySlip.Status is SalarySlipStatus.Finalized or SalarySlipStatus.Paid)
 			throw new BusinessException(HRErrorCodes.SalarySlipAlreadyFinalized);
 
-		var snapshot = await finalizationGuard.RequireReviewedSnapshotAsync(salarySlip);
+		var snapshot = await finalizationGuard.RequireReviewedSnapshotAsync(salarySlip, approvalAccess.ActorId);
 		salarySlip = await draftFreshnessService.EnsureFreshAsync(salarySlip, snapshot);
 		var document = await issuance.IssueAsync(salarySlip, snapshotEvidence: snapshot);
 		salarySlip.FinalizeSlip();

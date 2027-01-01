@@ -12,6 +12,7 @@ using T = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.Tr
 namespace ShikshaMitra.Controllers.Transport;
 
 [ApiController]
+[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 [Authorize]
 [Route("api/transport")]
 public class TransportDashboardReportsController(ITransportDashboardReportAppService dashboardReportAppService) : AbpController

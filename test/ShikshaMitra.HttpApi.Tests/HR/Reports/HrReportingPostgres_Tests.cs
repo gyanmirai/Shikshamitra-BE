@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using System.Linq;
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.IO;
 using ClosedXML.Excel;
@@ -14,6 +15,8 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Configuration;
+using ShikshaMitra.Common;
 using Npgsql;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.HR.Audit;
@@ -135,11 +138,9 @@ public partial class HrReportingPostgres_Tests(HrReportingPostgresFactory factor
 		var run = new HrReportRun(Guid.NewGuid(), tenantId, Guid.NewGuid(), "Workbook", "table-export", 1,
 			"table:employee-table", "{}", "{}", "{}", DateTimeOffset.UtcNow.AddDays(-8));
 		var report = new HrReportingResult { Columns = [HrReportingCatalogue.Field("name", "Name", "string")] };
-		var random = new Random(1140);
 		for (var n = 0; n < 100; n++)
 		{
-			var bytes = new byte[8192];
-			random.NextBytes(bytes);
+			var bytes = RandomNumberGenerator.GetBytes(8192);
 			report.Rows.Add(new() { ["name"] = Convert.ToBase64String(bytes) });
 		}
 		var prefix = HrReportingWorkspaceAppService.BlobName(run, "excel") + "/v1/";
@@ -235,6 +236,56 @@ public partial class HrReportingPostgres_Tests(HrReportingPostgresFactory factor
 		var limited = await reader.BuildRowsAsync(new HrReportRequestDto { Filters = new() }, scope);
 		limited.ShouldNotContain(row => row["summary"] == marker);
 		await uow.CompleteAsync();
+	}
+
+	[HrReportingPostgresFact]
+	public async Task Retention_preserves_held_report_pages_and_files_until_release()
+	{
+		await PrepareIdentityAsync();
+		var school = Guid.Parse(TestAuthHandler.TestTenantId);
+		using var scope = Factory.Services.CreateScope();
+		var services = scope.ServiceProvider;
+		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(school);
+		var units = services.GetRequiredService<IUnitOfWorkManager>();
+		var reports = services.GetRequiredService<IRepository<HrReportRun, Guid>>();
+		var pages = services.GetRequiredService<IRepository<HrReportRunPage, Guid>>();
+		var blobs = services.GetRequiredService<IBlobContainer>();
+		var config = new ConfigurationBuilder().AddInMemoryCollection().Build();
+		var retention = ActivatorUtilities.CreateInstance<HrReportingRetentionService>(services, new ReportRetentionPolicy(config));
+		var created = DateTimeOffset.UtcNow.AddDays(-8);
+		var run = new HrReportRun(Guid.NewGuid(), school, Guid.Parse(TestAuthHandler.TestUserId), "Fixture", "table-export",
+			1, "table:employee-table", "{}", "{}", "{}", created);
+		run.Start(run.AttemptId, created).ShouldBeTrue();
+		run.Complete(run.AttemptId, 1, "{}");
+		run.AttachExport("pdf");
+		var file = HrReportingWorkspaceAppService.BlobName(run, "pdf");
+		var page = new HrReportRunPage(Guid.NewGuid(), school, run.Id, 1, "[{}]", run.ExpiresAt);
+		using (var write = units.Begin(requiresNew: true, isTransactional: true))
+		{
+			await reports.InsertAsync(run, true);
+			await pages.InsertAsync(page, true);
+			await blobs.SaveAsync(file, new byte[] { 1, 2, 3 });
+			await write.CompleteAsync();
+		}
+		config["ReportRetention:HeldSchools"] = school.ToString();
+		await retention.PurgeAsync();
+		using (var read = units.Begin(requiresNew: true))
+		{
+			(await blobs.ExistsAsync(file)).ShouldBeTrue();
+			(await pages.GetAsync(page.Id)).RowsJson.ShouldBe("[{}]");
+			(await reports.GetAsync(run.Id)).Status.ShouldBe("Completed");
+			await read.CompleteAsync();
+		}
+		using (var response = await Client.GetAsync($"/api/hr/table-exports/{run.Id}/download"))
+			response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		config["ReportRetention:HeldSchools"] = "none";
+		await retention.PurgeAsync();
+		await retention.PurgeAsync();
+		using var verify = units.Begin(requiresNew: true);
+		(await blobs.ExistsAsync(file)).ShouldBeFalse();
+		(await pages.FindAsync(page.Id)).ShouldBeNull();
+		(await reports.GetAsync(run.Id)).Status.ShouldBe("Expired");
+		await verify.CompleteAsync();
 	}
 
 	[HrReportingPostgresFact]

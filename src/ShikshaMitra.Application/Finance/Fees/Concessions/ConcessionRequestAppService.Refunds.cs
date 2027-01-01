@@ -87,7 +87,7 @@ public partial class ConcessionRequestAppService
 	private sealed record ConcessionRefundSource(FeePaymentReceipt Receipt, List<RefundLineSpec> Lines);
 
 	private sealed record ConcessionRefundPayment(
-		string Method, Dictionary<string, object?> Details, Guid? ExpenseCategoryId);
+		string Method, Dictionary<string, object?> Details);
 
 	private static Dictionary<Guid, decimal> ProjectPaidConcessionAmounts(
 		IReadOnlyDictionary<Guid, DueFee> dues, IEnumerable<(Guid DueFeeId, decimal Amount)> allocations) =>
@@ -103,9 +103,8 @@ public partial class ConcessionRequestAppService
 		preview.RefundRequestAmount = amounts.Values.Sum();
 		if (!preview.AutoCreateRefund || preview.RefundRequestAmount <= 0m) return;
 
-		preview.CanCompleteCashRefund =
-			await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Approve) &&
-			await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Process);
+		preview.CanCompleteCashRefund = false;
+		preview.CanFundCashRefund = false;
 		preview.AllowedRefundMethods = ["Cash", "Cheque", "Demand Draft (DD)", "Bank Transfer (NEFT/RTGS/IMPS)", "UPI"];
 		try
 		{
@@ -113,9 +112,7 @@ public partial class ConcessionRequestAppService
 			preview.RefundSources = sources.Select(x => new ConcessionRefundSourceDto(
 				x.Receipt.Id, x.Receipt.ReceiptNumber, x.Lines.Sum(line => line.Amount))).ToList();
 			preview.RefundPreviewFingerprint = ComputeRefundSourceFingerprint(sources);
-			if (preview.CanCompleteCashRefund)
-				preview.CanFundCashRefund = await LazyServiceProvider.LazyGetRequiredService<FeeRefundAppService>()
-					.CanFundConcessionCashAsync(preview.AcademicYearId, preview.RefundRequestAmount);
+
 		}
 		catch (BusinessException exception) when (exception.Code is FinanceConcessionErrorCodes.RefundSourceUnavailable
 			or FinanceConcessionErrorCodes.RefundPaymentAwaitingVerification)
@@ -133,7 +130,7 @@ public partial class ConcessionRequestAppService
 				.Select(line => new { line.DueFeeId, line.SourceAllocationId, line.Amount }),
 		}));
 
-	private async Task<ConcessionRefundPayment> RequireRefundPaymentAsync(
+	private static ConcessionRefundPayment RequireRefundPayment(
 		ConcessionRefundPaymentDto? selection, IEnumerable<ConcessionRefundSource> sources)
 	{
 		if (selection is null)
@@ -163,10 +160,6 @@ public partial class ConcessionRequestAppService
 		switch (method)
 		{
 			case "Cash":
-				await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Approve);
-				await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Process);
-				if (!selection.CashHandoverConfirmed || selection.ExpenseCategoryId is null || selection.ExpenseCategoryId == Guid.Empty)
-					throw new BusinessException(FinanceConcessionErrorCodes.CashRefundConfirmationRequired);
 				ReadField("receivedBy", 100);
 				break;
 
@@ -188,13 +181,9 @@ public partial class ConcessionRequestAppService
 				break;
 		}
 
-		if (fields.Count != mapped.Count || (method != "Cash" &&
-			(selection.ExpenseCategoryId.HasValue || selection.CashHandoverConfirmed)))
+		if (fields.Count != mapped.Count || selection.ExpenseCategoryId.HasValue || selection.CashHandoverConfirmed)
 			throw new BusinessException(FinanceConcessionErrorCodes.RefundPaymentInvalid).WithData("Field", "paymentDetails");
-		if (method == "Cash")
-			mapped["refundDate"] = DateOnly.FromDateTime(Clock.Now).ToString("yyyy-MM-dd");
-
-		return new(method, mapped, selection.ExpenseCategoryId);
+		return new(method, mapped);
 	}
 
 	private async Task<List<ConcessionRefundSource>> BuildConcessionRefundSourcesAsync(
@@ -291,7 +280,7 @@ public partial class ConcessionRequestAppService
 			var sources = createsRefund
 				? await BuildConcessionRefundSourcesAsync(request.StudentId, request.AcademicYearId, amounts, dues)
 				: [];
-			var payment = createsRefund ? await RequireRefundPaymentAsync(selection, sources) : null;
+			var payment = createsRefund ? RequireRefundPayment(selection, sources) : null;
 			var affectedDues = allocations.Select(x => dues[x.DueFeeId]).ToList();
 			foreach (var allocation in allocations)
 				dues[allocation.DueFeeId].ApplyConcession(allocation.ConcessionAmount);
@@ -331,22 +320,13 @@ public partial class ConcessionRequestAppService
 				actorId, method: payment?.Method,
 				details: FeeRefundManager.MapRefundPaymentDetails(payment?.Method, payment?.Details),
 				financeFeeAccountId: group.Receipt.FinanceFeeAccountId);
-			if (payment != null)
-			{
-				const string reason = "Automatically approved with the linked concession.";
-				await feeRefundManager.ApproveAsync(refund, actorId, reason);
-				await feeRefundRepository.StageNewReservationsAsync(refund.Reservations);
-				await financeAuditWriter.WriteAsync(refund.AcademicYearId, FinanceAuditEntityTypes.FeeRefund,
-					refund.Id, refund.VoucherNumber, FinanceAuditActions.Approve,
-					$"Refund {refund.VoucherNumber} approved and its payment allocations reserved.",
-					new FinanceAuditStudentContext { StudentId = refund.StudentId }, reason,
-					context: new { refund.ConcessionRequestId, refund.OriginalReceiptId, refund.ApprovedAmount,
-						Status = refund.Status.ToString(), refund.RefundMethod, AutomaticApproval = true },
-					correlationId: $"concession-{request.Id:N}");
-				if (payment.ExpenseCategoryId is { } categoryId)
-					await LazyServiceProvider.LazyGetRequiredService<FeeRefundAppService>()
-						.CompleteConcessionCashPayoutAsync(refund, categoryId);
-			}
+			await financeAuditWriter.WriteAsync(refund.AcademicYearId, FinanceAuditEntityTypes.FeeRefund,
+				refund.Id, refund.VoucherNumber, FinanceAuditActions.Submit,
+				$"Refund {refund.VoucherNumber} submitted for independent review.",
+				new FinanceAuditStudentContext { StudentId = refund.StudentId }, null,
+				context: new { refund.ConcessionRequestId, refund.OriginalReceiptId, refund.CalculatedAmount,
+					Status = refund.Status.ToString(), refund.RefundMethod },
+				correlationId: $"concession-{request.Id:N}");
 			created.Add(refund);
 		}
 		return created;

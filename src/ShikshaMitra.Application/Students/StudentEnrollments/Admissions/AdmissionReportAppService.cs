@@ -122,12 +122,15 @@ public class AdmissionReportAppService(IRepository<StudentRecordReportJob, Guid>
 			.ThenBy(job => job.Id).Skip(input.SkipCount).Take(Math.Clamp(input.MaxResultCount, 1, 100)));
 		var results = new List<AdmissionReportJobDto>(jobsPage.Count);
 		var currentHashes = new Dictionary<(string, string?, Guid), string?>();
-		foreach (var job in jobsPage) results.Add(await MapAsync(job, currentHashes));
+		var canExport = await authority.CanGenerateAsync();
+		foreach (var job in jobsPage) results.Add(await MapAsync(job, currentHashes, canExport));
 		return new(count, results);
 	}
 
+	[Authorize(P.Add)]
 	public async Task<FileDownloadResult> DownloadAsync(Guid id)
 	{
+		if (!await authority.CanGenerateAsync()) throw new Volo.Abp.Authorization.AbpAuthorizationException();
 		await authority.EnsureActorAsync();
 		var job = await jobs.GetAsync(item => item.Id == id && item.TenantId == CurrentTenant.Id &&
 			item.RequestedBy == CurrentUser.Id && item.ReportType.StartsWith(Prefix));
@@ -145,17 +148,18 @@ public class AdmissionReportAppService(IRepository<StudentRecordReportJob, Guid>
 
 		var content = await blobs.GetAllBytesOrNullAsync(job.BlobName) ?? throw new BusinessException(NotReady);
 		var isPdf = request.Format == AdmissionReportCriteria.PdfFormat;
+		await LazyServiceProvider.LazyGetRequiredService<StudentReportExportAudit>().ReleasedAsync(job, isPdf);
 		return new(content, isPdf ? "application/pdf" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 			FileName(job, request));
 	}
 
 	private async Task<AdmissionReportJobDto> MapAsync(StudentRecordReportJob job,
-		Dictionary<(string, string?, Guid), string?>? currentHashes = null)
+		Dictionary<(string, string?, Guid), string?>? currentHashes = null, bool canExport = true)
 	{
 		var request = ReadRequest(job);
 		var expired = job.ExpiresAt <= Now();
 		var canDownload = false;
-		if (!expired && job.Status == "Completed")
+		if (canExport && !expired && job.Status == "Completed")
 		{
 			var key = (request.ReportType, request.DocumentSection, request.AcademicYearId);
 			if (currentHashes == null || !currentHashes.TryGetValue(key, out var currentHash))

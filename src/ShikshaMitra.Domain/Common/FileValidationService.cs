@@ -79,9 +79,10 @@ public static class FileValidationService
 			throw new BusinessException($"Invalid file type. Allowed types: {string.Join(", ", allowedExtensions)}. Provided: {fileExtension}");
 		}
 
-		if (!IsValidImageFile(fileContent))
+		var expectedFormat = fileExtension == ".jpeg" ? ".jpg" : fileExtension;
+		if (!string.Equals(DetectImageFormat(fileContent), expectedFormat, StringComparison.Ordinal))
 		{
-			throw new BusinessException("Invalid image file. The file content does not match a valid image format.");
+			throw new BusinessException("Invalid image file. The file content does not match the file extension.");
 		}
 	}
 
@@ -237,6 +238,7 @@ public static class FileValidationService
 			{
 				throw InvalidOfficePackage(expectedExtension, "macro-enabled content is not allowed.");
 			}
+			ValidateExpandedSizes(archive, expectedExtension);
 
 			var contentTypes = LoadOpenXmlPart(contentTypesEntry, expectedExtension);
 			ValidateOpenXmlContentTypes(contentTypes, requiredDocumentPart, expectedExtension);
@@ -254,6 +256,29 @@ public static class FileValidationService
 				expectedExtension,
 				"content is not a valid Office package.",
 				exception);
+		}
+	}
+
+	private static void ValidateExpandedSizes(ZipArchive archive, string expectedExtension)
+	{
+		var buffer = new byte[32 * 1024];
+		long total = 0;
+		foreach (var entry in archive.Entries)
+		{
+			using var stream = entry.Open();
+			long expanded = 0;
+			var crc = uint.MaxValue;
+			int read;
+			while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+			{
+				expanded += read;
+				total += read;
+				if (expanded > entry.Length || total > MaxOpenXmlUncompressedBytes)
+					throw InvalidOfficePackage(expectedExtension, "the expanded package exceeds its allowed size.");
+				crc = Crc32Checksum.Append(crc, buffer.AsSpan(0, read));
+			}
+			if (expanded != entry.Length || ~crc != entry.Crc32)
+				throw InvalidOfficePackage(expectedExtension, "a package entry has an inconsistent size or checksum.");
 		}
 	}
 
@@ -321,18 +346,17 @@ public static class FileValidationService
 			? "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"
 			: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml";
 		var requiredPartName = $"/{requiredDocumentPart}";
-		var hasRequiredOverride = document.Root
+		var overrides = document.Root
 			.Elements(contentTypesNamespace + "Override")
-			.Any(element =>
-				string.Equals(
-					element.Attribute("PartName")?.Value,
-					requiredPartName,
-					StringComparison.Ordinal) &&
-				string.Equals(
-					element.Attribute("ContentType")?.Value,
-					expectedContentType,
-					StringComparison.Ordinal));
-		if (!hasRequiredOverride)
+			.Where(element => string.Equals(element.Attribute("PartName")?.Value, requiredPartName, StringComparison.OrdinalIgnoreCase))
+			.ToList();
+		var mainContentTypes = overrides.Count > 0
+			? overrides
+			: document.Root.Elements(contentTypesNamespace + "Default")
+				.Where(element => string.Equals(element.Attribute("Extension")?.Value, "xml", StringComparison.OrdinalIgnoreCase))
+				.ToList();
+		if (mainContentTypes.Count != 1 || !string.Equals(mainContentTypes[0].Attribute("ContentType")?.Value,
+			expectedContentType, StringComparison.Ordinal))
 		{
 			throw InvalidOfficePackage(
 				expectedExtension,
@@ -452,17 +476,19 @@ public static class FileValidationService
 	/// <summary>
 	/// Checks image magic bytes for JPEG, PNG, GIF, and WebP formats.
 	/// </summary>
-	public static bool IsValidImageFile(byte[] fileContent)
+	public static bool IsValidImageFile(byte[] fileContent) => DetectImageFormat(fileContent) != null;
+
+	private static string? DetectImageFormat(byte[] fileContent)
 	{
 		if (fileContent.Length < 4)
 		{
-			return false;
+			return null;
 		}
 
 		// JPEG: FF D8 FF
 		if (fileContent[0] == 0xFF && fileContent[1] == 0xD8 && fileContent[2] == 0xFF)
 		{
-			return true;
+			return ".jpg";
 		}
 
 		// PNG: 89 50 4E 47
@@ -472,13 +498,14 @@ public static class FileValidationService
 		    fileContent[4] == 0x0D && fileContent[5] == 0x0A &&
 		    fileContent[6] == 0x1A && fileContent[7] == 0x0A)
 		{
-			return true;
+			return ".png";
 		}
 
-		// GIF: 47 49 46 38
-		if (fileContent[0] == 0x47 && fileContent[1] == 0x49 && fileContent[2] == 0x46 && fileContent[3] == 0x38)
+		// GIF87a or GIF89a.
+		if (fileContent.Length >= 6 && fileContent[0] == 0x47 && fileContent[1] == 0x49 &&
+			fileContent[2] == 0x46 && fileContent[3] == 0x38 && (fileContent[4] is 0x37 or 0x39) && fileContent[5] == 0x61)
 		{
-			return true;
+			return ".gif";
 		}
 
 		// WebP: RIFF....WEBP
@@ -486,10 +513,10 @@ public static class FileValidationService
 		    fileContent[0] == 0x52 && fileContent[1] == 0x49 && fileContent[2] == 0x46 && fileContent[3] == 0x46 && // RIFF
 		    fileContent[8] == 0x57 && fileContent[9] == 0x45 && fileContent[10] == 0x42 && fileContent[11] == 0x50) // WEBP
 		{
-			return true;
+			return ".webp";
 		}
 
-		return false;
+		return null;
 	}
 
 	private static string NormalizeExtension(string extension) =>

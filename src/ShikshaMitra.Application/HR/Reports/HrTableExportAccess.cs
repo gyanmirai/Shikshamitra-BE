@@ -20,6 +20,7 @@ public class HrTableExportAccess(HrTableExportSources sources, HrReportExportSco
 
 	public async Task EnsureAsync(HrReportRun run)
 	{
+		await Service<HrReportingAccess>().EnsureExportAsync(run.OwnerUserId);
 		var request = HrTableExportAppService.Request(run);
 		HrTableExportSources.ValidateForExport(request);
 		await sources.EnsureAccessAsync(request);

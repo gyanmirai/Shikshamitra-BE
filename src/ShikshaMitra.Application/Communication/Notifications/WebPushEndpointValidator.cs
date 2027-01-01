@@ -6,6 +6,7 @@ using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Configuration;
+using ShikshaMitra.Common;
 using Volo.Abp;
 using Volo.Abp.DependencyInjection;
 
@@ -35,7 +36,7 @@ public sealed class WebPushEndpointValidator(IConfiguration configuration, IWebP
 		{
 			throw new BusinessException(Invalid);
 		}
-		if (addresses.Length == 0 || addresses.Any(x => !IsPublic(x))) throw new BusinessException(Invalid);
+		if (addresses.Length == 0 || addresses.Any(x => !PublicHttpsConnection.IsPublicAddress(x))) throw new BusinessException(Invalid);
 		return new(uri, addresses.Distinct().ToArray());
 	}
 
@@ -54,19 +55,6 @@ public sealed class WebPushEndpointValidator(IConfiguration configuration, IWebP
 		}
 	}
 
-	private static bool IsPublic(IPAddress address)
-	{
-		if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
-		var bytes = address.GetAddressBytes();
-		if (address.AddressFamily == AddressFamily.InterNetworkV6)
-			return (bytes[0] & 0xe0) == 0x20 && !(bytes[0] == 0x20 && bytes[1] == 0x01 && bytes[2] == 0x0d && bytes[3] == 0xb8);
-		if (address.AddressFamily != AddressFamily.InterNetwork) return false;
-		return bytes[0] is not (0 or 10 or 127) && bytes[0] < 224 &&
-			!(bytes[0] == 100 && bytes[1] is >= 64 and <= 127) && !(bytes[0] == 169 && bytes[1] == 254) &&
-			!(bytes[0] == 172 && bytes[1] is >= 16 and <= 31) && !(bytes[0] == 192 && bytes[1] == 168) &&
-			!(bytes[0] == 192 && bytes[1] == 0) && !(bytes[0] == 198 && bytes[1] is 18 or 19) &&
-			!(bytes[0] == 198 && bytes[1] == 51 && bytes[2] == 100) && !(bytes[0] == 203 && bytes[1] == 0 && bytes[2] == 113);
-	}
 }
 
 [ExposeServices(typeof(IWebPushEndpointDnsResolver))]

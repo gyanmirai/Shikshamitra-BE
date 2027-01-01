@@ -77,7 +77,7 @@ public class AttendanceRegisterExportAppService(IRepository<StudentRecordReportJ
 		}
 		else if (job.ReportType != definition.JobType || StudentRecordPayloadService.Canonical(job.RequestJson) != request)
 			throw new BusinessException("Students:Attendance:ReportRequestConflict");
-		var result = await MapAsync(job, Now, canCancel: true, []);
+		var result = await MapAsync(job, Now, canExport: true, []);
 		await creation.CompleteAsync();
 		return result;
 	}
@@ -120,10 +120,10 @@ public class AttendanceRegisterExportAppService(IRepository<StudentRecordReportJ
 
 	private async Task<List<AttendanceRegisterExportDto>> MapPageAsync(IEnumerable<StudentRecordReportJob> page, DateTimeOffset now)
 	{
-		var canCancel = await permissions.IsGrantedAsync(P.Add);
+		var canExport = await permissions.IsGrantedAsync(P.Add);
 		var cache = new Dictionary<ScopeKey, string>();
 		var items = new List<AttendanceRegisterExportDto>();
-		foreach (var job in page) items.Add(await MapAsync(job, now, canCancel, cache));
+		foreach (var job in page) items.Add(await MapAsync(job, now, canExport, cache));
 		return items;
 	}
 
@@ -135,11 +135,13 @@ public class AttendanceRegisterExportAppService(IRepository<StudentRecordReportJ
 		if (job.ExpiresAt <= now || job.Status is not ("Queued" or "Generating")) throw new BusinessException(Export.NotReady);
 		job.Cancel();
 		await jobs.UpdateAsync(job, autoSave: true);
-		return await MapAsync(job, now, canCancel: false, []);
+		return await MapAsync(job, now, canExport: false, []);
 	}
 
+	[Authorize(P.Add)]
 	public async Task<FileDownloadResult> DownloadAsync(Guid id)
 	{
+		if (!await permissions.IsGrantedAsync(P.Add)) throw new Volo.Abp.Authorization.AbpAuthorizationException();
 		using var read = UnitOfWorkManager.Begin(new AbpUnitOfWorkOptions
 		{
 			IsTransactional = true,
@@ -155,6 +157,7 @@ public class AttendanceRegisterExportAppService(IRepository<StudentRecordReportJ
 		if (subjects is not { Length: > 0 } || (!definition.Summary && subjects.Length != job.RowCount)) throw new BusinessException(Export.AuthorityChanged);
 		await export.EnsureSubjectsAsync(request, subjects);
 		var content = await blobs.GetAllBytesOrNullAsync(job.BlobName) ?? throw new BusinessException(Export.NotReady);
+		await LazyServiceProvider.LazyGetRequiredService<StudentReportExportAudit>().ReleasedAsync(job, request.Format == Export.Pdf);
 		await read.CompleteAsync();
 		return new(content, request.Format == Export.Pdf ? "application/pdf" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 			FileName(job, definition, request.Format, request.Criteria != null));
@@ -166,13 +169,13 @@ public class AttendanceRegisterExportAppService(IRepository<StudentRecordReportJ
 		return await jobs.GetAsync(row => row.Id == id && row.TenantId == CurrentTenant.Id && row.RequestedBy == CurrentUser.Id && row.ReportType.StartsWith(Export.JobPrefix));
 	}
 
-	private async Task<AttendanceRegisterExportDto> MapAsync(StudentRecordReportJob job, DateTimeOffset now, bool canCancel, Dictionary<ScopeKey, string> cache)
+	private async Task<AttendanceRegisterExportDto> MapAsync(StudentRecordReportJob job, DateTimeOffset now, bool canExport, Dictionary<ScopeKey, string> cache)
 	{
 		var request = Export.ReadRequest(job);
 		var definition = Export.Definition(request.ReportType);
 		var expired = job.ExpiresAt <= now;
 		var canDownload = false;
-		if (!expired && job.Status == "Completed" && job.BlobName != null)
+		if (canExport && !expired && job.Status == "Completed" && job.BlobName != null)
 		{
 			var key = new ScopeKey(request.AcademicYearId, request.BoardId, request.EducationMediumId, request.StandardId, request.DivisionId, request.AssignedClassesOnly,
 				request.Criteria == null ? null : JsonSerializer.Serialize(new { request.Criteria.BoardIds, request.Criteria.MediumIds, request.Criteria.ClassIds, request.Criteria.DivisionIds }));
@@ -184,7 +187,7 @@ public class AttendanceRegisterExportAppService(IRepository<StudentRecordReportJ
 			Id = job.Id, ReportType = definition.ReportType, Request = request, Format = request.Format, FileName = FileName(job, definition, request.Format, request.Criteria != null),
 			Status = expired ? "Expired" : job.Status, CreationTime = job.CreationTime, ExpiresAt = job.ExpiresAt, RowCount = job.RowCount,
 			CompletedAt = job.Status == "Completed" ? job.LastModificationTime : null, ErrorCode = job.ErrorCode,
-			CanDownload = canDownload, CanCancel = canCancel && !expired && job.Status is "Queued" or "Generating"
+			CanDownload = canDownload, CanCancel = canExport && !expired && job.Status is "Queued" or "Generating"
 		};
 	}
 

@@ -25,7 +25,7 @@ public partial class HrReportExportService(
 	HrReportExportRecipientService recipientService,
 	HrReportExportScopeAuthorizationService scopeAuthorizationService,
 	HrReportRequestValidationService requestValidationService,
-	HrAuditWriter auditWriter) : ApplicationService, ITransientDependency
+	HrAuditWriter auditWriter, HrReportingAccess exportAccess) : ApplicationService, ITransientDependency
 {
 	private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -43,6 +43,7 @@ public partial class HrReportExportService(
 		string? sourceAction = null,
 		Guid? parentJobId = null)
 	{
+		await exportAccess.EnsureExportAsync(userId);
 		requestValidationService.Validate(input);
 		if (PayrollIssuedReportBoundary.IsSalaryDocument(input.DataSource)) input.Filters.IncludeDrafts = false;
 		input.SourceAction = string.IsNullOrWhiteSpace(sourceAction) ? "manualExport" : sourceAction;

@@ -6,7 +6,12 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Threading.Tasks;
 using ClosedXML.Excel;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using ShikshaMitra.EntityFrameworkCore;
+using Volo.Abp.AuditLogging;
+using Volo.Abp.EntityFrameworkCore;
+using Volo.Abp.Uow;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Traits;
@@ -159,6 +164,75 @@ public partial class StudentAttendanceApi_Tests
             var names = new[] { sheet.Cell(2, 2).GetString(), sheet.Cell(3, 2).GetString() };
             names.ShouldContain(name => name.Contains("EligibleExportRow", StringComparison.Ordinal));
             names.ShouldContain(name => name.Contains("EligibleExportSecondRow", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact, TestTier(TestTraits.Tiers.Critical)]
+    public async Task Teacher_register_download_requires_current_export_permission_and_minimal_columns()
+    {
+        var context = await ResolveSeededDivisionContextAsync();
+        var division = await CreateDivisionAsync(context.StandardId, "TeacherExport");
+        var other = await CreateDivisionAsync(context.StandardId, "OtherExport");
+        await CreateEnrolledStudentAsync(context, "AllowedTeacherRow", division);
+        await CreateEnrolledStudentAsync(context, "OtherTeacherRow", other);
+        var teacher = Guid.NewGuid();
+        await SeedDivisionScopeAsync(teacher, division);
+        await AddTeacherAssignmentAsync(context, teacher, division);
+        using var staff = CreateClientAs(teacher);
+        const string view = ShikshaMitraSubmodulePermissions.Students.Attendance_Reports.View;
+        const string add = ShikshaMitraSubmodulePermissions.Students.Attendance_Reports.Add;
+        staff.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, $"{view},{add}");
+        using var queued = await staff.PostAsJsonAsync(AttendanceExportsUrl, ExportRequest(context, division, "excel"), JsonOptions);
+        queued.StatusCode.ShouldBe(HttpStatusCode.OK, await queued.Content.ReadAsStringAsync());
+        var id = (await queued.Content.ReadFromJsonAsync<JsonElement>(JsonOptions)).GetProperty("id").GetGuid();
+        using (var scope = Factory.Services.CreateScope())
+        using (scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId)))
+            await scope.ServiceProvider.GetRequiredService<StudentRecordReportRunner>().RunAsync(id);
+
+        var url = $"{AttendanceExportsUrl}/{id}/download";
+        using var allowed = await staff.GetAsync(url);
+        allowed.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using var workbook = new XLWorkbook(new MemoryStream(await allowed.Content.ReadAsByteArrayAsync()));
+        workbook.Worksheets.Count.ShouldBe(2);
+        var metadataSheet = workbook.Worksheet("Report scope");
+        metadataSheet.LastRowUsed()!.RowNumber().ShouldBe(2);
+        metadataSheet.LastColumnUsed()!.ColumnNumber().ShouldBe(2);
+        metadataSheet.Cell(1, 1).GetString().ShouldBe("Date range");
+        metadataSheet.Cell(2, 1).GetString().ShouldBe("Assigned classes only");
+        var sheet = workbook.Worksheet("Eligible Attendance Register");
+        sheet.LastRowUsed()!.RowNumber().ShouldBe(2);
+        sheet.Cell(2, 2).GetString().ShouldContain("AllowedTeacherRow");
+        string[] columns = ["Roll no.", "Student", "Expected days", "Recorded days", "Unmarked days",
+            "Present credit", "Attendance", "Completion", "State"];
+        sheet.LastColumnUsed()!.ColumnNumber().ShouldBe(columns.Length);
+        for (var i = 0; i < columns.Length; i++) sheet.Cell(1, i + 1).GetString().ShouldBe(columns[i]);
+
+        staff.DefaultRequestHeaders.Remove(AlwaysGrantPermissionChecker.TestPermissionsHeader);
+        staff.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, view);
+        using var rejected = await staff.GetAsync(url);
+        rejected.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        var history = await staff.GetFromJsonAsync<JsonElement>(AttendanceExportsUrl, JsonOptions);
+        history.GetProperty("items").EnumerateArray().ShouldContain(row =>
+            row.GetProperty("id").GetGuid() == id && !row.GetProperty("canDownload").GetBoolean());
+
+        using var auditScope = Factory.Services.CreateScope();
+        var services = auditScope.ServiceProvider;
+        var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+        using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
+        using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+        var db = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+        var entries = await db.Set<AuditLog>().AsNoTracking().Include(log => log.Actions)
+            .Where(log => log.TenantId == tenantId && log.UserId == teacher).ToListAsync();
+        var actions = entries.SelectMany(log => log.Actions).Where(action => action.ServiceName == "StudentReportExport").ToList();
+        actions.Select(action => action.MethodName).Order().ShouldBe(new[] { "Generated", "Released" });
+        foreach (var action in actions)
+        {
+            var metadata = JsonSerializer.Deserialize<JsonElement>(action.Parameters!);
+            metadata.EnumerateObject().Select(item => item.Name).Order().ShouldBe(new[] { "format", "jobId", "purpose", "rowCount" });
+            metadata.GetProperty("jobId").GetGuid().ShouldBe(id);
+            metadata.GetProperty("purpose").GetString().ShouldBe("Attendance:EligibleRegister");
+            metadata.GetProperty("format").GetString().ShouldBe("excel");
+            metadata.GetProperty("rowCount").GetInt32().ShouldBe(1);
         }
     }
 

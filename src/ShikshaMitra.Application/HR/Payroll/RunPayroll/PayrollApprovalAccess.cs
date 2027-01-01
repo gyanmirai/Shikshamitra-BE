@@ -184,13 +184,12 @@ public partial class PayrollApprovalAccess(IRepository<PayrollApprovalSettings, 
 
 	internal Task<bool> CanApproveAsync(Guid userId, bool selfFinalize) =>
 		selfFinalize
-			? CanAsync(userId, Permission.View, Permission.Add, Permission.Submit, Permission.Lock)
+			? Task.FromResult(false)
 			: CanAsync(userId, ApproverPermissions);
 
 	internal Task<bool> CanBeDesignatedApproverAsync(Guid userId) => CanAsync(userId, DesignatedApproverPermissions);
 
 	internal static bool MatchesRoute(PayrollSubmission batch, PayrollApprovalSettings? setting) =>
-		setting != null && (batch.SelfFinalization
-			? setting.AllowSelfFinalization && batch.ApproverId == batch.SubmitterId
-			: (setting.ApproverId == batch.ApproverId || setting.AlternateApproverId == batch.ApproverId) && batch.ApproverId != batch.SubmitterId);
+		setting != null && !batch.SelfFinalization && batch.ApproverId != batch.SubmitterId &&
+		(setting.ApproverId == batch.ApproverId || setting.AlternateApproverId == batch.ApproverId);
 }

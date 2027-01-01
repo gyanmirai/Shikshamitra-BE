@@ -543,6 +543,7 @@
         "HR:Payroll:030048": "Complete or cancel the pending payroll correction before recording payment or replacing document details.",
         "HR:Payroll:030052": "Payroll approval is paused. Resume it in payroll approval settings before completing this correction.",
         "HR:Payroll:030053": "This school requires payroll approval. Ask the payroll approver to complete this correction.",
+        "HR:Payroll:030065": "Ask another authorized person to finalize payroll. You reviewed one or more selected employees.",
         "HR:Payroll:030054": "You prepared part of this correction. Ask another person to recalculate and review it.",
         "HR:Payroll:030057": "You started this correction, so you cannot approve it. Cancel it and ask another person to start a new one.",
         "HR:Payroll:030058": "Enter a payment date and time that is not in the future.",

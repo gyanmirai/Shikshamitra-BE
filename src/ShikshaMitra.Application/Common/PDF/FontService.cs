@@ -3,14 +3,13 @@ using ShikshaMitra.Common.PDF;
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using Volo.Abp.DependencyInjection;
 
 namespace ShikshaMitra.Common;
 
-public class FontService(IHttpClientFactory httpClientFactory) : IFontService, IScopedDependency
+public class FontService(PdfRemoteAssetReader assets) : IFontService, IScopedDependency
 {
 	private readonly HashSet<string> _loadedFonts = new();
 
@@ -33,11 +32,8 @@ public class FontService(IHttpClientFactory httpClientFactory) : IFontService, I
 			return;
 		}
 
-		using var client = httpClientFactory.CreateClient();
-		var response = await client.GetAsync(uri, cancellationToken);
-		response.EnsureSuccessStatusCode();
-		var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-		stream.Seek(0, SeekOrigin.Begin);
+		var bytes = await assets.ReadAsync(uri.OriginalString, cancellationToken);
+		using var stream = new MemoryStream(bytes, writable: false);
 		FontManager.RegisterFontFromStream(stream);
 		_loadedFonts.Add(uri.AbsoluteUri);
 	}

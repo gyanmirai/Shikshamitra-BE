@@ -82,6 +82,7 @@ public class TransportReportRunner(IRepository<StudentRecordReportJob, Guid> job
 			await blobs.SaveAsync(blobName, file, overrideExisting: false);
 			current.Complete(generation, blobName, report.TotalCount);
 			await jobs.UpdateAsync(current);
+			await LazyServiceProvider.LazyGetRequiredService<StudentReportExportAudit>().GeneratedAsync(current, request.Format == "pdf");
 			await complete.CompleteAsync();
 		}
 		catch (Exception error)

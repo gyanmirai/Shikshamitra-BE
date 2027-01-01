@@ -62,6 +62,15 @@ public class SchoolDocumentUploadAuditApi_Tests(SchoolDocumentUploadAuditApiFact
 		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
 		using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
 		var db = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+		var downloadPath = $"{documentRoute}/files/{revisedFile.Id}";
+		var access = await db.Set<AuditLog>().AsNoTracking().Include(log => log.Actions)
+			.SingleAsync(log => log.HttpMethod == "GET" && log.Url!.StartsWith(downloadPath));
+		access.TenantId.ShouldBe(tenantId);
+		access.UserId.ShouldNotBeNull();
+		access.HttpStatusCode.ShouldBe(200);
+		access.Url.ShouldBe(downloadPath);
+		access.Actions.ShouldContain(action => action.MethodName == "FileAsync");
+		access.Actions.ShouldAllBe(action => action.Parameters == "{}");
 		var audit = await db.Set<AuditLog>().AsNoTracking()
 			.Include(log => log.Actions).Include(log => log.EntityChanges).ThenInclude(change => change.PropertyChanges)
 			.Where(log => (log.Url == Route && log.HttpMethod == "POST") ||

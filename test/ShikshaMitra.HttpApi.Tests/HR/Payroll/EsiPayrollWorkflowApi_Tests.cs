@@ -36,6 +36,7 @@ public class EsiPayrollWorkflowApi_Tests
 
 internal class EsiPayrollWorkflowScenario(ShikshaMitraApiTestFactory factory) : ShikshaMitraApiTestBase(factory)
 {
+	private static readonly Guid ReviewerId = Guid.NewGuid();
 	internal static readonly Guid Tenant = Guid.Parse(TestAuthHandler.TestTenantId);
 	internal const string Previews = "/api/payroll/run/previews";
 	private const string Configuration = "/api/payroll/statutory-schemes/esi/configuration";
@@ -199,8 +200,12 @@ internal class EsiPayrollWorkflowScenario(ShikshaMitraApiTestFactory factory) : 
 		return (await response.Content.ReadFromJsonAsync<CompensationRevisionDto>(JsonOptions))!;
 	}
 
-	internal async Task<PayrollPreviewStatusDto> StartAsync(DateTime month) => await PostAndReadAsync<PayrollPreviewStatusDto>(Previews,
-		new { month = month.ToString("yyyy-MM"), refresh = true });
+	internal async Task<PayrollPreviewStatusDto> StartAsync(DateTime month)
+	{
+		await EnsureTenantWideTestScopeAsync(ReviewerId);
+		return await PostAndReadAsync<PayrollPreviewStatusDto>(Previews,
+			new { month = month.ToString("yyyy-MM"), refresh = true });
+	}
 	internal async Task ExecuteAsync(Guid runId)
 	{
 		using var scope = Factory.Services.CreateScope();
@@ -237,8 +242,12 @@ internal class EsiPayrollWorkflowScenario(ShikshaMitraApiTestFactory factory) : 
 	internal Task<PayrollPreviewStatusDto> StatusAsync(Guid runId) => GetAndReadAsync<PayrollPreviewStatusDto>($"{Previews}/{runId}");
 	internal async Task<RunPayrollItem> EmployeeAsync(Guid runId, Guid id) =>
 		(await GetAndReadAsync<RunPayrollResponse>($"{Previews}/{runId}/employees?pageSize=100")).Items.Single(x => x.EmployeeId == id);
-	internal async Task ReviewAsync(Guid runId, Guid id, DateTime month) => await RequireSuccess(await Client.PostAsJsonAsync("/api/payroll/run/reviews",
+	internal async Task ReviewAsync(Guid runId, Guid id, DateTime month)
+	{
+		using var reviewer = CreateClientAs(ReviewerId);
+		await RequireSuccess(await reviewer.PostAsJsonAsync("/api/payroll/run/reviews",
 		new { month = month.ToString("yyyy-MM"), previewRunId = runId, employeeIds = new[] { id } }));
+	}
 	internal async Task<HttpResponseMessage> LockAsync(Guid runId, Guid id, DateTime month)
 	{
 		var bankAccountId = await PayrollTestHelper.CreatePayrollBankForMonthAsync(Factory, Client, month);

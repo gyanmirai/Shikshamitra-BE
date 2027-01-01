@@ -659,7 +659,7 @@ Finalized employees are excluded before recalculation.
 | `POST /api/payroll/run/submissions/{id}/{finalize,return,withdraw,return-stale}` | Requires the expected batch version, command key and the relevant current permission and scope. All financial writes for one batch share a transaction. |
 | `POST /api/payroll/run` | In SectionReview mode, authorized HR still locks current, reviewed payroll. A nonblank `sectionReviewOverrideReason` is required for selected staff awaiting review or whose latest section review for the payroll month was returned. Recalculation does not clear a return. |
 | `GET /api/payroll/run/locks/{operationId}` | Requires RunPayroll.Lock and current access to the receipt’s payroll scope. Returns the committed result for the current tenant and actor, or HTTP 404 when no matching receipt exists. |
-| `POST /api/hr/table-exports` with `table=payroll-review-sheet` | Requires Run Payroll ExportReview and View. Exports an exact reviewed preview selection or the exact pending submission version in Excel or PDF. |
+| `POST /api/hr/table-exports` with `table=payroll-review-sheet` | Requires HR Reports Export, Run Payroll ExportReview and View. Exports an exact reviewed preview selection or the exact pending submission version in Excel or PDF. |
 
 The [approval workflow](workflows.md#payroll-approval-and-section-review) defaults to direct finalization (`Legacy`).
 Each stage in the section options includes its `academicYearId` so clients can prioritize the selected year while retaining routes for other years.
@@ -672,7 +672,7 @@ The operator with Run Payroll Lock can check balances at `GET /api/payroll/run/f
 Send `mode`, `sectionRoutes`, `approverId`, `alternateApproverId`, `allowSelfFinalization`, `expectedVersion` and a nonblank `reason` to the workflow endpoint.
 Supply unique stage and role pairs with one role per stage for `SectionReview` and `Combined`, or an empty array otherwise.
 Supply a primary and optionally a distinct alternate for `Active` and `Combined`, or nulls otherwise.
-Only `Active` allows self-finalization.
+Only `Active` can enable the separate payslip correction option. It never permits a submitter to finalize a payroll batch.
 Pausing returns `mode=Paused` for principal-only schools and `mode=Combined` with `paused=true` for combined schools.
 Pausing stops new submissions, review completion and issuance while allowing return and withdrawal.
 Resolve open batches before changing settings and resume before switching paused workflows.
@@ -695,7 +695,7 @@ The override audit records the affected batches and HR's reason.
 An open section batch from an older calculation does not prevent HR from marking the current calculation reviewed.
 Locking staff from a pending section batch closes that batch and releases its outstanding claims in the issuance transaction.
 HR must have scope for the full pending batch to close it, and can send its remaining eligible rows again.
-Self-finalization requires the school setting and current Add, Submit and Lock permissions.
+New payroll submissions with `selfFinalize: true` fail with `PAYROLL_APPROVER_UNAVAILABLE`. The primary or alternate approver must be a different eligible user. Withdraw any pending self-assigned legacy batch and submit it again for independent approval.
 Select 1 to 500 explicit employee IDs from the same preview for each review or undo request.
 A successful recalculation retains reviews only for unchanged evidence within the same school, month, academic year and employee scope.
 Mark Reviewed rejects the entire request with `HR:Payroll:ReviewAttendanceRequired` when any selected preview row has `NO_ATTENDANCE`.
@@ -1346,7 +1346,12 @@ It requires both `HR.Employee.EmployeeList.Edit` and `HR.PayrollManagement.Payro
 The application service repeats the employee-scope check for direct service callers.
 Supply `bankDetails` or `attendanceIntegration`.
 Use the statutory profile endpoint for identifiers.
-Omitted groups remain unchanged; supplied groups replace their fields after validation in a single unit of work.
+Omitted groups remain unchanged. Attendance changes apply immediately. Bank setup and edits through PATCH or payroll PUT create one encrypted proposal per employee. The last approved account stays active until approval. Identical retries by the same submitter retain the request ID. A different proposal requires resolving the open request first.
+
+GET payroll returns `pendingBankReview` with the request ID, `submittedByMe` and proposed bank fields only to readers with both edit grants. Account access is audited.
+POST `/api/employees/{employeeId}/payroll/bank-changes/{requestId}/decision` takes a JSON boolean. Send true to approve or false to withdraw or reject. Both edit grants and employee scope are required. Employees cannot act on their own payroll and submitters cannot approve. A stale ID cannot decide a replacement. A successful decision returns 204. Submission and decision audits share the request ID.
+
+Apply the additive RequirePayrollBankReview migration before deploying. Drain previous writers before enabling traffic. Verify the HR key ring on all instances. Do not drop the columns with unresolved requests or roll back to writers that bypass review. Preserve the data and roll forward with writes paused.
 Bank fields use the existing bank validator.
 Attendance fields use the dedicated patch validator and working hours accept null or a value from 0 through 744.
 Unknown top-level properties are rejected rather than silently ignored.
@@ -1430,7 +1435,7 @@ Missing required salary rules, invalid selected components, unknown coverage, st
 | GET /api/payroll/statutory-profile/readiness | RunPayroll.View and scoped employees. Search matches the displayed first and last name or staff code without case sensitivity before paging. Returns up to 100 rows with flags and number presence only. |
 | POST /api/payroll/payslip-settings/logo | GenerateSalarySlip.Add and HR-wide UserScope; tenant-owned PNG/JPEG, 2 MiB maximum, validated dimensions and decoded pixels. |
 | POST /api/hr/reports/preview | Existing HR Reports View; payroll_statement requires one employee and an inclusive month range, payroll_register requires one month. |
-| POST /api/hr/reports/exports | Existing salary-source View access; queued PDF/Excel exports with ownership, current scope, limits and expiry. |
+| POST /api/hr/reports/exports | Requires HR Reports Export, Reports View and salary-source View for queued PDF/Excel exports with ownership, current scope, limits and expiry. |
 
 The profile payload contains Apply PF, PF number, 12-digit UAN, PF disabled reason, pension scheme membership, Apply ESIC, insurance number and ESIC disabled reason.
 The two schemes are independent; blank, whitespace and the exact placeholder 0 count as a missing number.
@@ -1476,6 +1481,8 @@ Salary-template calculation responses include the same StatutorySummary presenta
 Refreshing current unlocked payroll applies eligible contributions before registration is complete; saved gross and locked or issued history remain unchanged.
 
 ## HR table export interface
+
+Leave year-end settlement exports require HR Reports Export, leave policy View and school-wide access. The audit event records the settlement run and number of rows released.
 
 See [complete HR table exports](./references/hr-table-exports.md) for the allowlisted background capture API, private authenticated downloads, source permissions and explicit limits.
 

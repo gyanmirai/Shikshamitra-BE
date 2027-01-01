@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
@@ -7,6 +8,8 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using OpenIddict.Abstractions;
+using OtpNet;
+using ShikshaMitra.Security.Authenticator;
 using ShikshaMitra.HR.Employees.Status;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Traits;
@@ -21,6 +24,109 @@ namespace ShikshaMitra.HR.Employees;
 
 public partial class EmployeeStatusApi_Tests
 {
+	[Fact, TestTier(TestTraits.Tiers.Critical)]
+	public async Task Authenticator_enrollment_binds_the_verified_device_to_the_current_account()
+	{
+		const string path = "/api/security/me/authenticator/";
+		var employeeId = await CreateActiveEmployeeAsync("StaffSetup");
+		var userId = (await DetailsAsync(employeeId)).UserId!.Value;
+		var password = $"Owner!9{Guid.NewGuid():N}";
+		var (clientId, username, _) = await PrepareSignInAsync(userId, password);
+		using var owner = CreateClientAs(userId);
+		using var anonymous = CreateAnonymousClient();
+		anonymous.BaseAddress = new Uri("https://localhost");
+		using var denied = await anonymous.PostAsJsonAsync(path + "begin", new { password });
+		denied.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+		using var wrong = await owner.PostAsJsonAsync(path + "begin", new { password = "incorrect" });
+		wrong.EnsureSuccessStatusCode();
+		(await wrong.Content.ReadFromJsonAsync<AuthenticatorSetupDto>())!.SetupKey.ShouldBeNull();
+
+		var oldSetup = await BeginAsync();
+		var setup = await BeginAsync();
+		var code = new Totp(Base32Encoding.ToBytes(setup.SetupKey!)).ComputeTotp();
+		var stale = await ConfirmAsync(oldSetup.Ticket!, code);
+		stale.RecoveryCodes.Length.ShouldBe(0);
+		var result = await ConfirmAsync(setup.Ticket!, code);
+		result.RecoveryCodes.Distinct().Count().ShouldBe(10);
+		(await ConfirmAsync(setup.Ticket!, code)).RecoveryCodes.Length.ShouldBe(0);
+		var repeat = await BeginAsync();
+		repeat.AlreadyEnabled.ShouldBeTrue();
+		repeat.SetupKey.ShouldBeNull();
+		repeat.Ticket.ShouldBeNull();
+
+		anonymous.DefaultRequestHeaders.Add("__tenant", TestAuthHandler.TestTenantId);
+		using var login = await anonymous.PostAsync("/connect/token", new FormUrlEncodedContent(new Dictionary<string, string>
+		{
+			["grant_type"] = "password", ["client_id"] = clientId, ["username"] = username, ["password"] = password,
+			["scope"] = "openid profile email offline_access ShikshaMitra", ["TwoFactorProvider"] = "Authenticator",
+			["TwoFactorCode"] = new Totp(Base32Encoding.ToBytes(setup.SetupKey!)).ComputeTotp()
+		}));
+		login.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+		async Task<AuthenticatorSetupDto> BeginAsync()
+		{
+			using var response = await owner.PostAsJsonAsync(path + "begin", new { password });
+			response.EnsureSuccessStatusCode();
+			response.Headers.CacheControl!.NoStore.ShouldBeTrue();
+			return (await response.Content.ReadFromJsonAsync<AuthenticatorSetupDto>())!;
+		}
+
+		async Task<AuthenticatorConfirmationDto> ConfirmAsync(string ticket, string code)
+		{
+			using var response = await owner.PostAsJsonAsync(path + "confirm", new { ticket, code });
+			response.EnsureSuccessStatusCode();
+			response.Headers.CacheControl!.NoStore.ShouldBeTrue();
+			return (await response.Content.ReadFromJsonAsync<AuthenticatorConfirmationDto>())!;
+		}
+	}
+
+	[Fact, TestTier(TestTraits.Tiers.Critical)]
+	public async Task Enrolled_staff_require_a_second_factor_and_recovery_codes_are_single_use()
+	{
+		var employeeId = await CreateActiveEmployeeAsync("StaffVerification");
+		var userId = (await DetailsAsync(employeeId)).UserId!.Value;
+		var password = $"Owner!9{Guid.NewGuid():N}";
+		var (clientId, username, _) = await PrepareSignInAsync(userId, password);
+		var recovery = await InSchoolAsync(async services =>
+		{
+			var users = services.GetRequiredService<IdentityUserManager>();
+			var user = await users.GetByIdAsync(userId);
+			(await users.ResetAuthenticatorKeyAsync(user)).Succeeded.ShouldBeTrue();
+			(await users.SetTwoFactorEnabledAsync(user, true)).Succeeded.ShouldBeTrue();
+			return (await users.GenerateNewTwoFactorRecoveryCodesAsync(user, 1))!.Single();
+		});
+		using var login = CreateAnonymousClient();
+		login.BaseAddress = new Uri("https://localhost");
+		login.DefaultRequestHeaders.Add("__tenant", TestAuthHandler.TestTenantId);
+		var grant = new Dictionary<string, string>
+		{
+			["grant_type"] = "password", ["client_id"] = clientId, ["username"] = username, ["password"] = password,
+			["scope"] = "openid profile email offline_access ShikshaMitra"
+		};
+
+		var challenge = await SubmitAsync(HttpStatusCode.BadRequest);
+		challenge.GetProperty("error_description").GetString().ShouldBe("RequiresTwoFactor");
+		grant["TwoFactorProvider"] = "Authenticator";
+		grant["TwoFactorCode"] = "invalid";
+		var rejected = await SubmitAsync(HttpStatusCode.BadRequest);
+		rejected.GetProperty("error_description").GetString().ShouldBe("Invalid authenticator code!");
+		grant.Remove("TwoFactorProvider");
+		grant.Remove("TwoFactorCode");
+		grant["RecoveryCode"] = recovery;
+		await SubmitAsync(HttpStatusCode.OK);
+		var reused = await SubmitAsync(HttpStatusCode.BadRequest);
+		reused.GetProperty("error_description").GetString().ShouldBe("Invalid recovery code!");
+
+		async Task<JsonElement> SubmitAsync(HttpStatusCode expected)
+		{
+			using var response = await login.PostAsync("/connect/token", new FormUrlEncodedContent(grant));
+			response.StatusCode.ShouldBe(expected);
+			var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+			body.TryGetProperty("access_token", out _).ShouldBe(expected == HttpStatusCode.OK);
+			return body;
+		}
+	}
+
 	[Fact, TestTier(TestTraits.Tiers.Critical)]
 	public async Task Inactive_staff_cannot_sign_in_until_they_are_active_again()
 	{

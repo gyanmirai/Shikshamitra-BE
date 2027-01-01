@@ -12,7 +12,7 @@ using Volo.Abp.Uow;
 namespace ShikshaMitra.HR.Reports;
 
 public class HrWorkbookFiles(IHrWorkbookBlockStore blocks, IBlobContainer blobs, IUnitOfWorkManager units,
-	ICurrentTenant tenant, ICancellationTokenProvider cancellation) : ITransientDependency
+	ICurrentTenant tenant, ICancellationTokenProvider cancellation, Audit.HrAuditWriter audit) : ITransientDependency
 {
 	private const string LengthKey = "excelBlockLengthV1";
 
@@ -32,6 +32,22 @@ public class HrWorkbookFiles(IHrWorkbookBlockStore blocks, IBlobContainer blobs,
 	}
 
 	internal async Task<HrReportFile> OpenAsync(HrReportRun run, string format, string fileName)
+	{
+		var file = await OpenContentAsync(run, format, fileName);
+		try
+		{
+			await audit.WriteAsync(null, "hr_report_run", run.Id, "HR report", "report_file_released",
+				"HR report file released", context: new { run.DataSource, format, run.RowCount });
+			return file;
+		}
+		catch
+		{
+			await file.Content.DisposeAsync();
+			throw;
+		}
+	}
+
+	private async Task<HrReportFile> OpenContentAsync(HrReportRun run, string format, string fileName)
 	{
 		var school = School(run);
 		var length = format == "excel" ? Length(run) : null;

@@ -27,12 +27,15 @@ public class Program
 #endif
 			.MinimumLevel.Override("Microsoft", LogEventLevel.Information)
 			.MinimumLevel.Override("Microsoft.EntityFrameworkCore", LogEventLevel.Warning)
-			.MinimumLevel.Override("OpenIddict", LogEventLevel.Information)
+			.MinimumLevel.Override("OpenIddict", LogEventLevel.Warning)
+			.MinimumLevel.Override("Volo.Abp.OpenIddict", LogEventLevel.Warning)
 			.MinimumLevel.Override("Volo.Abp.Authorization", LogEventLevel.Information)
 			.Filter.ByExcluding(logEvent => logEvent.Properties.ContainsKey("QueryString") &&
 				logEvent.Properties.TryGetValue("Path", out var path) && path is ScalarValue { Value: string requestPath } &&
 				requestPath.TrimEnd('/').Equals(WhatsAppNotificationWebhookController.RoutePath, StringComparison.OrdinalIgnoreCase))
 			.Enrich.FromLogContext()
+			.Filter.With<AuthenticationLogProtection>()
+			.Enrich.With<AuthenticationLogProtection>()
 			.Enrich.With<PublicEmployeeApplicationLogProtection>()
 			.WriteTo.Async(c => c.Console());
 

@@ -21,6 +21,18 @@ public class AdmissionReportsApi_Tests(ShikshaMitraApiTestFactory factory) : Shi
 {
 	private const string Route = "/api/student/enrollment/admissions/reports";
 
+	[Theory]
+	[InlineData("/api/student/enrollment/admissions/reports/exports", P.AdmissionReports.View)]
+	[InlineData("/api/students/records/reports", P.Records_Reports.View)]
+	[InlineData("/api/students/attendance/reports/exports", P.Attendance_Reports.View)]
+	public async Task Report_view_alone_cannot_collect_files(string route, string view)
+	{
+		using var client = Factory.CreateClient();
+		client.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, view);
+		using var denied = await client.GetAsync($"{route}/{Guid.NewGuid()}/download");
+		denied.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+	}
+
 	[Fact]
 	public void Report_permissions_match_at_both_boundaries()
 	{

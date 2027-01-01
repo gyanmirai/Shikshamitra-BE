@@ -19,6 +19,32 @@ namespace ShikshaMitra.HR.Employees;
 public class PublicEmployeeApplicationLogProtection_Tests
 {
 	[Fact]
+	public void Authentication_logs_keep_failure_reasons_without_identifiers_or_codes()
+	{
+		var sink = new RecordingSink();
+		using var logger = new LoggerConfiguration()
+			.Filter.With<AuthenticationLogProtection>()
+			.Enrich.With<AuthenticationLogProtection>()
+			.WriteTo.Sink(sink)
+			.CreateLogger();
+
+		logger.Warning("Failed username {username}, id {Id}, reason {Reason}", "private-name", "private-id", "locked");
+		logger.ForContext("RequestPath", "/connect/token")
+			.ForContext("QueryString", "?private-data")
+			.Information("Rejected {UserId} {RecoveryCode} {TwoFactorCode} {access_token}",
+				"private-user", "private-recovery", "private-factor", "private-access");
+		logger.Information("Job {Id}", "job-42");
+		logger.Warning("The user is not active therefore cannot login! (username: private-name, id:private-id)");
+		sink.Events.Count.ShouldBe(3);
+
+		sink.Events[0].RenderMessage().ShouldContain("locked");
+		sink.Events[0].RenderMessage().ShouldNotContain("private");
+		sink.Events[1].RenderMessage().ShouldNotContain("private");
+		sink.Events[1].Properties["QueryString"].ShouldBe(new ScalarValue("[redacted]"));
+		sink.Events[2].RenderMessage().ShouldContain("job-42");
+	}
+
+	[Fact]
 	public void Updating_staff_bank_details_redacts_the_whole_action_at_every_boundary()
 	{
 		using var services = new ServiceCollection().BuildServiceProvider();

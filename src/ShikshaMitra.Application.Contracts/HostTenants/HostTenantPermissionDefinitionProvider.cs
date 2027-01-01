@@ -10,6 +10,11 @@ public class HostTenantPermissionDefinitionProvider : PermissionDefinitionProvid
 {
 	public override void Define(IPermissionDefinitionContext context)
 	{
+		var support = context.AddGroup("ShikshaMitra.SupportAccess", new FixedLocalizableString("Support access"));
+		support.AddPermission(HostTenantConsts.SupportDiagnostics,
+			new FixedLocalizableString("Read approved school setup diagnostics"), MultiTenancySides.Host);
+		support.AddPermission(HostTenantConsts.ManageSupport,
+			new FixedLocalizableString("Approve and revoke setup diagnostics"), MultiTenancySides.Tenant);
 		context.GetPermissionOrNull(TenantManagementPermissions.Tenants.Default)?.AddChild(
 			HostTenantConsts.ManageStatusPermission,
 			LocalizableString.Create<ShikshaMitraResource>("Permission:Tenants.ManageStatus"),

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Data.Common;
+using System.Diagnostics;
 using System.Linq;
 using System.Net;
 using System.Net.Http.Json;
@@ -30,6 +31,42 @@ namespace ShikshaMitra.TenantSettings;
 
 public partial class InstituteReportApi_Tests
 {
+	[Fact]
+	public async Task Authorized_hierarchy_download_meets_full_response_budget()
+	{
+		var (client, tenant, user) = await ClientAsync();
+		using var owner = client;
+		var (year, own, _) = await SeedHierarchyAsync(tenant);
+		factory.Scopes[user] = new() { UserId = user, TenantId = tenant, AcademicYearIds = [year], DivisionIds = [own] };
+		using var queued = await owner.PostAsJsonAsync(Url + "/exports", new InstituteReportRequest
+		{
+			ReportType = "academic-hierarchy", Format = "excel", Filters = new() { AcademicYearId = year }
+		});
+		queued.StatusCode.ShouldBe(HttpStatusCode.OK);
+		var job = (await queued.Content.ReadFromJsonAsync<InstituteReportJobDto>())!;
+		using (var scope = factory.Services.CreateScope())
+			await scope.ServiceProvider.GetRequiredService<InstituteReportExportJob>()
+				.ExecuteAsync(new() { JobId = job.Id, TenantId = tenant });
+
+		var path = $"{Url}/exports/{job.Id}/download";
+		var cold = Stopwatch.StartNew();
+		var expected = await owner.GetByteArrayAsync(path);
+		cold.Stop();
+		expected.ShouldNotBeEmpty();
+		var samples = new double[100];
+		for (var i = -4; i < samples.Length; i++)
+		{
+			var timer = Stopwatch.StartNew();
+			var bytes = await owner.GetByteArrayAsync(path);
+			timer.Stop();
+			bytes.AsSpan().SequenceEqual(expected).ShouldBeTrue();
+			if (i >= 0) samples[i] = timer.Elapsed.TotalMilliseconds;
+		}
+		Array.Sort(samples);
+		output.WriteLine($"Report download bytes={expected.Length} samples={samples.Length} coldMs={cold.Elapsed.TotalMilliseconds:F2} p50Ms={samples[49]:F2} p95Ms={samples[94]:F2} p99Ms={samples[98]:F2}");
+		samples[94].ShouldBeLessThan(1000d);
+	}
+
 	[Theory]
 	[InlineData("27 Oct 2026", "Asia/Kolkata")]
 	[InlineData("27-10-2026", "Asia/Kolkata")]

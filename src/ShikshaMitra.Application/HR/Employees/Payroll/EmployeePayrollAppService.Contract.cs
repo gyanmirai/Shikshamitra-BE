@@ -41,8 +41,17 @@ public partial class EmployeePayrollAppService
 		var statutory = await statutoryProfiles.GetProjectionAsync(employeeId);
 		response.SalaryDetails!.EpfNumber = statutory.Profile.PfNumber;
 		response.SalaryDetails.UanNumber = statutory.Profile.UanNumber;
+		if (payrollDetails?.PendingBankChange != null && string.IsNullOrWhiteSpace(payrollDetails.AccountNumber))
+			response.BankDetails = null;
 		if (response.BankDetails != null)
 			response.BankDetails.AccountNumber = await VisibleAccountNumberAsync(employeeId, response.BankDetails.AccountNumber);
+		if (payrollDetails?.PendingBankChange != null &&
+			await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_PayrollStructure.Add) &&
+			await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.Edit))
+		{
+			response.PendingBankReview = bankAudit.Review(payrollDetails);
+			await bankAudit.RecordRevealAsync(employeeId);
+		}
 		return response;
 	}
 
@@ -51,6 +60,7 @@ public partial class EmployeePayrollAppService
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.Edit)]
 	public async Task UpdatePayrollContractAsync(Guid employeeId, PayrollContract input)
 	{
+		await employeeAuthorizationService.CheckEmployeeModifyAccessAsync(employeeId);
 		await payrollSelfActionGuard.EnsureIndependentAsync(employeeId);
 		await payrollContractWorkflow.UpdateAsync(employeeId, input);
 		await employeeCacheManager.InvalidateEmployeeAsync(employeeId);

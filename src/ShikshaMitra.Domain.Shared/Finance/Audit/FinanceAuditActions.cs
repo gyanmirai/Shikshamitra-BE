@@ -5,6 +5,7 @@ public static class FinanceAuditActions
 	public const string Payment = "payment";
 	public const string Create = "create";
 	public const string Update = "update";
+	public const string ReviewStarted = "review_started";
 	public const string Submit = "submit";
 	public const string Cancel = "cancel";
 	public const string Fail = "fail";

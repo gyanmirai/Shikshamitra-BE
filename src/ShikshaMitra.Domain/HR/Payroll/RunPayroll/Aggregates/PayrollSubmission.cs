@@ -71,6 +71,9 @@ public partial class PayrollSubmission : AggregateRoot<Guid>, IMultiTenant
 		if (state is not (Finalized or Reviewed or Returned or Withdrawn) ||
 			(state == Reviewed && !StageId.HasValue) || (state == Finalized && StageId.HasValue))
 			throw new ArgumentOutOfRangeException(nameof(state));
+		if (state == Finalized && (SelfFinalization || ApproverId == Guid.Empty ||
+			ApproverId == SubmitterId || resolvedByUserId != ApproverId))
+			throw new BusinessException("PAYROLL_APPROVER_UNAVAILABLE");
 		State = state;
 		Version++;
 		ResolvedAt = resolvedAt;

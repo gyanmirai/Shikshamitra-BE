@@ -2,6 +2,8 @@ name: Security Regression
 
 on:
   workflow_call:
+  pull_request:
+    branches: [main]
 
 permissions:
   contents: read
@@ -11,10 +13,60 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  security-backend:
-    if: github.ref == 'refs/heads/main'
+  source-security:
+    if: github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.base_ref == 'main')
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Audit backend web assets
+        working-directory: src/ShikshaMitra.HttpApi.Host
+        run: npm audit --package-lock-only --ignore-scripts --audit-level=high
+      - name: Audit student migration tooling
+        working-directory: scripts/students/javascript
+        run: npm audit --package-lock-only --ignore-scripts --audit-level=high
+      - name: Check ASVS review inventory and backend evidence
+        run: python3 scripts/testing/check-asvs-map.py
+      - name: Check missing and skipped test detection
+        run: python3 scripts/testing/test-security-runner.py
+      - name: Verify Gitleaks release
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz -o scan.tar.gz
+          echo '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  scan.tar.gz' | sha256sum --check
+          tar -xzf scan.tar.gz gitleaks
+      - name: Check every proposed commit and the merge result
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          base=${BASE_SHA:-HEAD^}
+          git rev-parse --verify "$base^{commit}" >/dev/null
+          git diff --check "$base" HEAD >/dev/null || { echo 'Check diff whitespace locally.'; exit 1; }
+          printf '[extend]\nuseDefault = true\n' > "$RUNNER_TEMP/rules.toml"
+          touch "$RUNNER_TEMP/.gitleaksignore"
+          "$RUNNER_TEMP/gitleaks" git . --redact=100 --no-banner --ignore-gitleaks-allow \
+            --config "$RUNNER_TEMP/rules.toml" --gitleaks-ignore-path "$RUNNER_TEMP/.gitleaksignore" \
+            --log-opts="--full-history --diff-merges=first-parent $base..HEAD"
+
+  security-backend:
+    if: github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.base_ref == 'main')
+    needs: source-security
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
     services:
       postgres:
         image: postgres:17
@@ -27,8 +79,11 @@ jobs:
           --health-cmd "pg_isready -U security_test -d payroll_tests_security_ci"
           --health-interval 5s --health-timeout 5s --health-retries 12
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: '10.0.x'
       - name: Verify selected .NET SDK
@@ -36,35 +91,168 @@ jobs:
           sdk_version=$(dotnet --version)
           echo "Selected .NET SDK: $sdk_version"
           [[ "$sdk_version" == 10.0.* ]]
-      - name: Restore
-        run: dotnet restore
+      - name: Restore and audit direct and transitive packages
+        run: >-
+          dotnet restore ShikshaMitra.sln
+          -p:NuGetAudit=true -p:NuGetAuditMode=all -p:NuGetAuditLevel=high
+          -warnaserror:NU1900,NU1903,NU1904,NU1905
       - name: Build security test projects
         env:
           MSBUILDDEBUGPATH: ${{ runner.temp }}
           DOTNET_GCHeapCount: '2'
+          EnableNETAnalyzers: 'true'
+          RunAnalyzersDuringBuild: 'true'
+          AnalysisModeSecurity: All
+          WarningsAsErrors: 'CA3075;CA5359;CA5364;CA5365;CA5379;CA5386;CA5396;CA5400;CA5404'
         # Build the two test roots serially. Their references include the Domain and Application tests.
         run: |
-          dotnet build --configuration Release --no-restore -m:1 -p:UseSharedCompilation=false test/ShikshaMitra.EntityFrameworkCore.Tests
-          dotnet build --configuration Release --no-restore -m:1 -p:UseSharedCompilation=false test/ShikshaMitra.HttpApi.Tests
+          set -euo pipefail
+          dotnet build --configuration Release --no-restore -m:1 -p:UseSharedCompilation=false test/ShikshaMitra.EntityFrameworkCore.Tests | tee "$RUNNER_TEMP/ef-build.log"
+          dotnet build --configuration Release --no-restore -m:1 -p:UseSharedCompilation=false test/ShikshaMitra.HttpApi.Tests | tee "$RUNNER_TEMP/http-build.log"
+      - name: Block SQL and random-number analyzer warnings in changed files
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python3 scripts/testing/check-security-diagnostics.py "${BASE_SHA:-HEAD^}" "$RUNNER_TEMP/ef-build.log" "$RUNNER_TEMP/http-build.log"
+      - name: Verify read-only account inventory and security alerts on isolated PostgreSQL
+        run: python3 scripts/testing/protection-recovery.py --pg-bin "$(pg_config --bindir)" --scratch "$RUNNER_TEMP" --signals-only
+      - name: Rehearse protected Student and HR migrations and restores
+        run: |
+          pg_bin=$(pg_config --bindir)
+          python3 scripts/testing/protection-recovery.py --pg-bin "$pg_bin" --scratch "$RUNNER_TEMP" --ci-release
+      - name: Verify report holds and cleanup on isolated PostgreSQL
+        run: python3 scripts/testing/protection-recovery.py --pg-bin "$(pg_config --bindir)" --scratch "$RUNNER_TEMP" --ci-release --report-retention-only
+      - name: Exercise pooled attendance isolation on disposable PostgreSQL
+        run: |
+          pg_bin=$(pg_config --bindir)
+          python3 scripts/testing/protection-recovery.py --pg-bin "$pg_bin" --scratch "$RUNNER_TEMP" --ci-release --rls-only
+      - name: Check field protection and sensitive audit redaction
+        run: >-
+          python3 scripts/testing/run-security-tests.py test/ShikshaMitra.EntityFrameworkCore.Tests
+          --filter "FullyQualifiedName~StudentFieldProtection_Tests|FullyQualifiedName~EmployeeFieldProtection_Tests|FullyQualifiedName~StudentSensitiveAuditProtection_Tests"
+      - name: Check tenant isolation and student record permissions
+        run: >-
+          python3 scripts/testing/run-security-tests.py test/ShikshaMitra.Application.Tests
+          --filter "FullyQualifiedName~ShiftTenantIsolation_Tests|FullyQualifiedName~StudentRecordScope_Tests|FullyQualifiedName~StudentRecordActionAuthorization_Tests"
+      - name: Check admission scope, profile access and report downloads
+        run: >-
+          python3 scripts/testing/run-security-tests.py test/ShikshaMitra.Application.Tests
+          --filter "FullyQualifiedName~Named_student_report_download_rechecks_the_exported_enrollment|FullyQualifiedName~Student_record_profile_respects_division_boundary|FullyQualifiedName~Applicant_identity_notes_and_activity_direct_ids|FullyQualifiedName~Document_finalization_scope_allows_assigned_standard|FullyQualifiedName~App_access_rejects_bad_reasons_unlinked_accounts"
+      - name: Check server-side PDF asset and web push destination restrictions
+        run: >-
+          python3 scripts/testing/run-security-tests.py test/ShikshaMitra.Application.Tests
+          --filter "FullyQualifiedName~PdfRemoteAssetReader_Tests|FullyQualifiedName~WebPushEndpointValidator_Tests|FullyQualifiedName~WebPushNotificationChannel_Tests"
+      - name: Check Office archive expansion and attendance workbook imports
+        run: |
+          python3 scripts/testing/run-security-tests.py test/ShikshaMitra.Domain.Tests --filter "FullyQualifiedName~FileValidationService_Tests"
+          python3 scripts/testing/run-security-tests.py test/ShikshaMitra.Application.Tests --filter "FullyQualifiedName~AttendanceImportHeaderAliases_Tests"
+          python3 scripts/testing/run-security-tests.py test/ShikshaMitra.HttpApi.Tests --filter "FullyQualifiedName~AttendanceImportApi_Tests.Should_Return_Error_For_Malformed_File"
+      - name: Check account creation and password changes against the password blocklist
+        run: |
+          python3 scripts/testing/run-security-tests.py test/ShikshaMitra.Application.Tests --filter "FullyQualifiedName~SchoolPasswordValidator_Tests"
+          python3 scripts/testing/run-security-tests.py test/ShikshaMitra.HttpApi.Tests --filter "FullyQualifiedName~EmployeeWelcomeApi_Tests"
+      - name: Check account-bound session lifetime and credential revocation
+        run: >-
+          python3 scripts/testing/run-security-tests.py test/ShikshaMitra.HttpApi.Tests
+          --filter "FullyQualifiedName~UserSessionProof_Tests|FullyQualifiedName~UserSessionApi_Tests|FullyQualifiedName~ApiCookieAuthentication_Tests|FullyQualifiedName~BrowserSessionApi_Tests"
+      - name: Check PDF rendering with local resources
+        run: >-
+          python3 scripts/testing/run-security-tests.py test/ShikshaMitra.HttpApi.Tests
+          --filter "FullyQualifiedName~PdfPortability_Tests"
+      - name: Check API privacy, upload scanning and school document access
+        run: >-
+          python3 scripts/testing/run-security-tests.py test/ShikshaMitra.HttpApi.Tests
+          --filter "FullyQualifiedName~PublicEmployeeApplicationLogProtection_Tests|FullyQualifiedName~Authenticator_enrollment_binds|FullyQualifiedName~Enrolled_staff_require_a_second_factor|FullyQualifiedName~Inactive_staff_cannot_sign_in|FullyQualifiedName~PrivilegedMfaApi_Tests|FullyQualifiedName~SchoolSupportApi_Tests|FullyQualifiedName~AssistedRecoveryApi_Tests|FullyQualifiedName~AuthenticatedEntryApi_Tests|FullyQualifiedName~NotificationSelfApi_Tests|FullyQualifiedName~ApiPrivacy_Tests|FullyQualifiedName~SchoolDocumentScan_Tests|FullyQualifiedName~SchoolDocumentUploadAuditApi_Tests|FullyQualifiedName~SchoolDocumentsApi_Tests|FullyQualifiedName~SchoolIdentityUploadAuditApi_Tests|FullyQualifiedName~DocumentAccessAudit_Tests|FullyQualifiedName~StudentAdmissionEvidenceApiContract_Tests|FullyQualifiedName~AdmissionDocumentApiContract_Tests"
+      - name: Check student report release after permission changes
+        run: >-
+          python3 scripts/testing/run-security-tests.py test/ShikshaMitra.Application.Tests
+          --report application
+          --filter "FullyQualifiedName~Record_report_release_|FullyQualifiedName~Student_contact_report_exports_only_visible_primary_phone_as_text|FullyQualifiedName~Student_list_reports_keep_roll_order"
+      - name: Verify portal profile masking, photo access and guardian links
+        run: >-
+          python3 scripts/testing/run-security-tests.py test/ShikshaMitra.Application.Tests
+          --filter "FullyQualifiedName~.Mobile_profile_|FullyQualifiedName~.Portal_photo_|FullyQualifiedName~.Portal_guardian_provenance_|FullyQualifiedName~.Portal_legacy_login_"
+      - name: Verify temporary credentials and guardian access across schools and after revocation
+        run: >-
+          python3 scripts/testing/run-security-tests.py test/ShikshaMitra.HttpApi.Tests
+          --filter "FullyQualifiedName~StudentPortalLoginApi_Tests.Parent_can_open_siblings_until_last_child_is_off_and_restoring_requires_a_new_session|FullyQualifiedName~StudentPortalLoginApi_Tests.Temporary_credentials_require_password_proof_then_change_and_exit_denies_refresh"
+      - name: Check teacher workbook fields and student, transport and HR report downloads
+        run: >-
+          python3 scripts/testing/run-security-tests.py test/ShikshaMitra.HttpApi.Tests
+          --report http
+          --filter "FullyQualifiedName~StudentAttendanceApi_Tests.Teacher_register|FullyQualifiedName~StudentAttendanceApi_Tests.View_only_attendance|FullyQualifiedName~StudentAttendanceApi_Tests.Queued_attendance_export|FullyQualifiedName~StudentAttendanceApi_Tests.Enhanced_attendance_reports|FullyQualifiedName~AdmissionReportsApi_Tests|FullyQualifiedName~TransportReportWorkspaceApi_Tests|FullyQualifiedName~TransportCoreApi_Tests.Transport_Reports_Should|FullyQualifiedName~HrTableExportApi_Tests|FullyQualifiedName~HrOperationalTableQueryApi_Tests.Worker_Denies_Export|FullyQualifiedName~HrOperationalTableQueryApi_Tests.Typed_Filters_Count|FullyQualifiedName~HrReportingWorkspaceApi_Tests"
+      - name: Require every student, transport and HR report security case to pass
+        run: python3 scripts/testing/check-report-results.py "$RUNNER_TEMP/student-report-tests"
+      - name: Check report expiry and authorization during generation and delivery
+        run: >-
+          python3 scripts/testing/run-security-tests.py test/ShikshaMitra.HttpApi.Tests
+          --filter "FullyQualifiedName~InstituteReportApi_Tests.Authorized_hierarchy_download_meets_full_response_budget|FullyQualifiedName~InstituteReportApi_Tests.Identity_reports_reuse_canonical_scope_and_guard_signatures_and_saved_downloads|FullyQualifiedName~InstituteReportApi_Tests.Download_denies_access_changes_during_file_read|FullyQualifiedName~InstituteReportApi_Tests.Background_execution_rejects_an_owner_disabled_after_queuing|FullyQualifiedName~InstituteReportApi_Tests.Expired_files_are_unavailable_and_retention_removes_the_private_blob_reference|FullyQualifiedName~InstituteReportApi_Tests.View_does_not_allow_generation_and_report_grants_do_not_replace_source_permissions|FullyQualifiedName~InstituteReportApi_Tests.Worker_does_not_publish_when_scope_changes_during_generation|FullyQualifiedName~InstituteReportApi_Tests.Hierarchy_preview_is_filtered_before_pagination_and_revoked_scope_blocks_saved_files"
+      - name: Check report recipient restrictions for PDF, Excel and CSV
+        run: >-
+          python3 scripts/testing/run-security-tests.py test/ShikshaMitra.HttpApi.Tests
+          --filter "FullyQualifiedName~InstituteReportApi_Tests.School_catalogue_preview_background_generation_and_authenticated_download|FullyQualifiedName~InstituteReportApi_Tests.Misdirected_hierarchy_report_stays_private_after_reissue_for_the_correct_division"
+      - name: Check refund approval and payout replay on a migrated database
+        env:
+          PGPASSWORD: synthetic-ci-only
+          SHIKSHAMITRA_REFUND_MIGRATE_EMPTY: '1'
+          SHIKSHAMITRA_REFUND_TEST_DB: Host=127.0.0.1;Port=5432;Database=refund_workflow_test_security;Username=security_test;Password=synthetic-ci-only
+        run: |
+          psql -h 127.0.0.1 -U security_test -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE refund_workflow_test_security;'
+          python3 scripts/testing/run-security-tests.py test/ShikshaMitra.HttpApi.Tests --filter "FullyQualifiedName~FeeRefundSchema_Tests"
+          psql -h 127.0.0.1 -U security_test -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE refund_workflow_test_concession_ci TEMPLATE refund_workflow_test_security;'
+          python3 scripts/testing/run-security-tests.py test/ShikshaMitra.HttpApi.Tests --filter "FullyQualifiedName~FeeRefundApi_Tests.Authenticated_mobile_parent|FullyQualifiedName~FeeRefundApi_Tests.Parent_approval|FullyQualifiedName~FeeRefundApi_Tests.Administrator_Cash|FullyQualifiedName~FeeRefundApi_Tests.Historical_V0|FullyQualifiedName~FeeRefundApi_Tests.Cash_Approval|FullyQualifiedName~FeeRefundApi_Tests.Refund_editor|FullyQualifiedName~FeeRefundApi_Tests.Pending_edit"
+      - name: Check independent approval of concession refunds
+        env:
+          SHIKSHAMITRA_REFUND_TEST_DB: Host=127.0.0.1;Port=5432;Database=refund_workflow_test_concession_ci;Username=security_test;Password=synthetic-ci-only
+        run: python3 scripts/testing/run-security-tests.py test/ShikshaMitra.HttpApi.Tests --filter "FullyQualifiedName~ConcessionAutomaticRefundApprovalApi_Tests"
+      - name: Check payslip permissions against an isolated database
+        env:
+          PGPASSWORD: synthetic-ci-only
+          PAYROLL_PAYSLIP_DIRECT_GUARD_TEST_POSTGRES: Host=127.0.0.1;Port=5432;Database=payroll_tests_payslip_guard_ci;Username=security_test;Password=synthetic-ci-only
+        run: |
+          psql -h 127.0.0.1 -U security_test -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE payroll_tests_payslip_guard_ci;'
+          python3 scripts/testing/run-security-tests.py test/ShikshaMitra.HttpApi.Tests --filter "FullyQualifiedName~PayslipDirectGuard_Tests"
+      - name: Require independent payroll approval and verify issuance replay
+        env:
+          PGPASSWORD: synthetic-ci-only
+          PAYROLL_APPROVAL_TEST_POSTGRES: Host=127.0.0.1;Port=5432;Database=payroll_tests_approval_ci;Username=security_test;Password=synthetic-ci-only
+        run: |
+          python3 scripts/testing/run-security-tests.py test/ShikshaMitra.Domain.Tests --filter "FullyQualifiedName~PayrollApprovalSettings_Tests|FullyQualifiedName~PayrollSectionReview_Tests"
+          psql -h 127.0.0.1 -U security_test -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE payroll_tests_approval_ci;'
+          python3 scripts/testing/run-security-tests.py test/ShikshaMitra.HttpApi.Tests --filter "FullyQualifiedName~PayrollApprovalPostgres_Tests.Approval_issues_the_exact_batch_replays_success_rolls_back_failures_and_revokes_review_sheets"
+      - name: Verify separate review and finalization for direct and section payroll
+        env:
+          PGPASSWORD: synthetic-ci-only
+          PAYROLL_WORKFLOW_TEST_POSTGRES: Host=127.0.0.1;Port=5432;Database=payroll_tests_direct_ci;Username=security_test;Password=synthetic-ci-only
+          PAYROLL_SECTION_REVIEW_TEST_POSTGRES: Host=127.0.0.1;Port=5432;Database=payroll_tests_sections_ci;Username=security_test;Password=synthetic-ci-only
+        run: |
+          psql -h 127.0.0.1 -U security_test -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE payroll_tests_direct_ci;' -c 'CREATE DATABASE payroll_tests_sections_ci;'
+          python3 scripts/testing/run-security-tests.py test/ShikshaMitra.HttpApi.Tests --filter "FullyQualifiedName~RunPayrollApi_Tests.Payroll_finance_posts_net_salary_once|FullyQualifiedName~PayrollSectionReviewPostgres_Tests.Section_review_checks_role"
+      - name: Verify payroll bank decisions and salary handoff
+        env:
+          PGPASSWORD: synthetic-ci-only
+          PAYROLL_SALARY_PAYMENT_TEST_POSTGRES: Host=127.0.0.1;Port=5432;Database=payroll_tests_bank_ci;Username=security_test;Password=synthetic-ci-only
+        run: |
+          psql -h 127.0.0.1 -U security_test -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE payroll_tests_bank_ci;'
+          python3 scripts/testing/run-security-tests.py test/ShikshaMitra.HttpApi.Tests --filter "FullyQualifiedName~SalaryPaymentPostgres_Tests|FullyQualifiedName~EmployeePayrollApi_Tests|FullyQualifiedName~EmployeeSensitiveStorageApi_Tests"
       - name: Gross salary allocation regressions
         run: >-
-          dotnet test test/ShikshaMitra.Domain.Tests/ShikshaMitra.Domain.Tests.csproj -c Release --no-build
+          python3 scripts/testing/run-security-tests.py test/ShikshaMitra.Domain.Tests/ShikshaMitra.Domain.Tests.csproj
           --filter "FullyQualifiedName~BuiltInGrossSalary_Tests|FullyQualifiedName~GrossEarningAllocation_Tests"
       - name: Salary template preview and activation regressions
         run: >-
-          dotnet test test/ShikshaMitra.Application.Tests/ShikshaMitra.Application.Tests.csproj -c Release --no-build
-          --filter "FullyQualifiedName~SalaryTemplate|FullyQualifiedName~SalaryCompositionMetadata"
+          python3 scripts/testing/run-security-tests.py test/ShikshaMitra.Application.Tests/ShikshaMitra.Application.Tests.csproj
+          --filter "FullyQualifiedName~SalaryTemplate|FullyQualifiedName~SalaryTemplateComposerAppService_Tests.Component_catalog_and_saves_should_be_tenant_isolated|FullyQualifiedName~SalarySlipFreshnessRegression_Tests.Metadata_refresh_preserves_identity_and_never_rewrites_issued_slips"
       - name: Salary template API regressions
         run: >-
-          dotnet test test/ShikshaMitra.HttpApi.Tests/ShikshaMitra.HttpApi.Tests.csproj -c Release --no-build
+          python3 scripts/testing/run-security-tests.py test/ShikshaMitra.HttpApi.Tests/ShikshaMitra.HttpApi.Tests.csproj
           --filter "FullyQualifiedName~SalaryTemplateApi_Tests"
       - name: Scope and safe-seeding regressions
         run: >-
-          dotnet test test/ShikshaMitra.Domain.Tests/ShikshaMitra.Domain.Tests.csproj -c Release --no-build
+          python3 scripts/testing/run-security-tests.py test/ShikshaMitra.Domain.Tests/ShikshaMitra.Domain.Tests.csproj
           --filter "FullyQualifiedName~UserScopeResolution_Tests|FullyQualifiedName~SecurityPermissionSeeder_Tests|FullyQualifiedName~SecurityReleaseWorkflow_Tests|FullyQualifiedName~RolePermissionSeederContributor_Tests|FullyQualifiedName~RolesSeederContributor_Tests"
       - name: Academic scope ownership and Finance regressions
         run: >-
-          dotnet test test/ShikshaMitra.Application.Tests/ShikshaMitra.Application.Tests.csproj -c Release --no-build
+          python3 scripts/testing/run-security-tests.py test/ShikshaMitra.Application.Tests/ShikshaMitra.Application.Tests.csproj
           --filter "FullyQualifiedName~AcademicPermissionUserScopeSyncer_Tests|FullyQualifiedName~StudentFeeAssignmentMigration_Tests|FullyQualifiedName~LateFeeCollectionRuntime_Tests|FullyQualifiedName~FeeConfigurationPermissionAuthorization_Tests"
       - name: Create separate disposable migration fixture
         env:
@@ -74,23 +262,23 @@ jobs:
         env:
           FINANCE_MIGRATION_TEST_POSTGRES: Host=127.0.0.1;Port=5432;Database=payroll_tests_security_migration_ci;Username=security_test;Password=synthetic-ci-only
         run: >-
-          dotnet test test/ShikshaMitra.EntityFrameworkCore.Tests/ShikshaMitra.EntityFrameworkCore.Tests.csproj -c Release --no-build
+          python3 scripts/testing/run-security-tests.py test/ShikshaMitra.EntityFrameworkCore.Tests/ShikshaMitra.EntityFrameworkCore.Tests.csproj
           --filter "FullyQualifiedName~CanonicalStudentFeeAssignmentPostgres_Tests|FullyQualifiedName~LegacyMigrationBaselineBridge_Tests"
       # ABP startup switches Npgsql's process-wide timestamp behavior to legacy.
       # Keep the migration/model assertion in a separate process using design-time mappings.
       - name: FullDemo ESI repeat-run regression
         run: >-
-          dotnet test test/ShikshaMitra.EntityFrameworkCore.Tests/ShikshaMitra.EntityFrameworkCore.Tests.csproj -c Release --no-build
+          python3 scripts/testing/run-security-tests.py test/ShikshaMitra.EntityFrameworkCore.Tests/ShikshaMitra.EntityFrameworkCore.Tests.csproj
           --filter "FullyQualifiedName~EsiFullDemoConfigurationSeederContributor_Integration_Tests"
       - name: Permission, ESI, and Finance HTTP enforcement
         run: >-
-          dotnet test test/ShikshaMitra.HttpApi.Tests/ShikshaMitra.HttpApi.Tests.csproj -c Release --no-build
+          python3 scripts/testing/run-security-tests.py test/ShikshaMitra.HttpApi.Tests/ShikshaMitra.HttpApi.Tests.csproj
           --filter "FullyQualifiedName~PermissionConsistencyApi_Tests|FullyQualifiedName~OrganizationUnitAccessApi_Tests|FullyQualifiedName~UserScopeBulkAssignApi_Tests|FullyQualifiedName~ManualAcademicScopeApi_Tests|FullyQualifiedName~UserScopeDescriptionApi_Tests|FullyQualifiedName~ProtectedRoleLifecycleApi_Tests|FullyQualifiedName~RoleDeletionApi_Tests|FullyQualifiedName~EsiStatutoryApi_Tests|FullyQualifiedName~StudentFeeAssignmentApi_Tests|FullyQualifiedName~AccountSettingsPermissionApi_Tests|FullyQualifiedName~FinancePermissionBoundaryApi_Tests"
       - name: PostgreSQL grant and upgrade regressions
         env:
           SECURITY_INTEGRATION_POSTGRES: Host=127.0.0.1;Port=5432;Database=payroll_tests_security_ci;Username=security_test;Password=synthetic-ci-only
         run: >-
-          dotnet test test/ShikshaMitra.HttpApi.Tests/ShikshaMitra.HttpApi.Tests.csproj -c Release --no-build
+          python3 scripts/testing/run-security-tests.py test/ShikshaMitra.HttpApi.Tests/ShikshaMitra.HttpApi.Tests.csproj
           --filter "FullyQualifiedName~PermissionConsistencyPostgres_Tests"
       - name: Create separate disposable performance fixture
         env:
@@ -100,7 +288,7 @@ jobs:
         env:
           SECURITY_TEST_POSTGRES: Host=127.0.0.1;Port=5432;Database=payroll_tests_security_performance_ci;Username=security_test;Password=synthetic-ci-only
         run: >-
-          dotnet test test/ShikshaMitra.HttpApi.Tests/ShikshaMitra.HttpApi.Tests.csproj -c Release --no-build
+          python3 scripts/testing/run-security-tests.py test/ShikshaMitra.HttpApi.Tests/ShikshaMitra.HttpApi.Tests.csproj
           --filter "FullyQualifiedName~Hierarchy_meets_query_and_latency_budget"
       - name: Create disposable manual scope concurrency fixture
         env:
@@ -110,12 +298,12 @@ jobs:
         env:
           SECURITY_MANUAL_SCOPE_POSTGRES: Host=127.0.0.1;Port=5432;Database=payroll_tests_security_manual_scope_ci;Username=security_test;Password=synthetic-ci-only
         run: >-
-          dotnet test test/ShikshaMitra.HttpApi.Tests/ShikshaMitra.HttpApi.Tests.csproj -c Release --no-build
+          python3 scripts/testing/run-security-tests.py test/ShikshaMitra.HttpApi.Tests/ShikshaMitra.HttpApi.Tests.csproj
           --filter "FullyQualifiedName~ManualAcademicScopePostgres_Tests"
       - name: Diff whitespace
         run: git diff --check
       - name: Upload MSBuild failure logs
-        if: ${{ failure() || cancelled() }}
+        if: github.ref == 'refs/heads/main' && (failure() || cancelled())
         uses: actions/upload-artifact@v4
         with:
           name: security-msbuild-failures

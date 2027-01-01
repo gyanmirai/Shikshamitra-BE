@@ -269,11 +269,26 @@ Ending a journey records Withdrawn with actor, reason, decision history and acti
 
 ## Intake setup lifecycle
 
-Intake setup create/update/archive/restore and intake-profile writes are retired. Existing permission attributes remain, and authorized mutation attempts return `Admissions.StaffAssignmentRetired` without changing records. Legacy read contracts and stored profile references remain for compatibility.
+Intake setup create/update/archive/restore and intake-profile write HTTP routes have been removed. Historical intake reads and stored profile references remain available under their existing permissions. Internal retired-operation guards remain in place.
 
 ## Intake counsellor options
 
-Admissions no longer selects or assigns a counsellor or Onboarding case owner. Inquiry/application assignment and Onboarding owner commands reject with `Admissions.StaffAssignmentRetired`. Legacy list ownership filters are ignored; action, tenant and academic scope checks remain authoritative. Offering writes ignore intake profile references; readiness still validates workflow, forms, hierarchy and dates.
+Admissions no longer selects or assigns a counsellor or Onboarding case owner. Inquiry/application assignment and both Onboarding owner HTTP routes have been removed. Legacy list ownership filters are ignored; action, tenant and academic scope checks remain authoritative. Offering writes ignore intake profile references; readiness still validates workflow, forms, hierarchy and dates.
+
+### Removed retired HTTP operations
+
+The 46 previously disabled operations have been removed from the HTTP surface, including conventional ABP aliases for Onboarding owner assignment and document overrides. Requests to removed routes return a missing route or unsupported method response. Existing internal service guards, historical DTOs, permissions, stage enum values, and persistence mappings remain available for historical reads and supported workflows.
+
+| Removed operation family | Operations retained |
+|---|---|
+| Intake setup/profile writes, inquiry/application/Onboarding staff assignments | Historical intake and staff reads, public inquiry links, inquiry follow-ups, scoped activity history |
+| Eligibility, Review and Offer stage commands and stage detail routes, retired application review/offer/enroll routes | Workflow and decision history, reviewer lookups, review queue, active admission decision, finalization and Onboarding placement |
+| Standalone application form-section verification, legacy assessment attempt review | Form read/save/submit/correction and assessment attendance, scoring and retake |
+| Legacy document original/waiver and Onboarding document override/original | Document read/upload/review/download, physical receipt and physical-original-check, historical evidence |
+| Legacy admission payment transaction commands | Payment-stage read, Finance-owned fee selection and collection, historical transactions |
+| Direct Records list status update | Governed Records change requests and status history |
+
+Coordinate FE deployment and confirm old clients have migrated before deploying this contract removal.
 
 ## Public inquiry link options
 

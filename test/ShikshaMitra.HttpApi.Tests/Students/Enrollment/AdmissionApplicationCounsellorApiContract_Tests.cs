@@ -12,7 +12,7 @@ namespace ShikshaMitra.HttpApi.Tests.Students.Enrollment;
 public class AdmissionApplicationCounsellorApiContract_Tests
 {
 	[Fact]
-	public void Application_counsellor_read_and_assignment_are_permissioned_at_both_boundaries()
+	public void Application_counsellor_read_is_permissioned_and_assignment_route_is_removed()
 	{
 		var controller = typeof(AdmissionApplicationsController);
 		controller.GetCustomAttribute<RouteAttribute>()!.Template.ShouldBe(
@@ -21,10 +21,7 @@ public class AdmissionApplicationCounsellorApiContract_Tests
 		choices.GetCustomAttribute<HttpGetAttribute>()!.Template.ShouldBe("counsellors");
 		choices.GetCustomAttributes<AuthorizeAttribute>().Select(item => item.Policy)
 			.ShouldContain(ApplicationPermissions.View);
-		var assign = controller.GetMethod(nameof(AdmissionApplicationsController.AssignCounsellorAsync))!;
-		assign.GetCustomAttribute<HttpPostAttribute>()!.Template.ShouldBe("{id:guid}/assign-counsellor");
-		assign.GetCustomAttributes<AuthorizeAttribute>().Select(item => item.Policy)
-			.ShouldContain(ApplicationPermissions.Edit);
+		controller.GetMethod(nameof(AdmissionApplicationAppService.AssignCounsellorAsync)).ShouldBeNull();
 		foreach (var methodName in new[] { nameof(AdmissionApplicationAppService.GetAssignableCounsellorsAsync),
 			nameof(AdmissionApplicationAppService.AssignCounsellorAsync) })
 		{

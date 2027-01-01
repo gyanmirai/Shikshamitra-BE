@@ -27,6 +27,20 @@ public class StudentAdmissionEvidenceApiContract_Tests
 	}
 
 	[Fact]
+	public void Legacy_onboarding_upload_preserves_its_route_response_and_edit_permission_with_explicit_multipart_binding()
+	{
+		var upload = typeof(StudentOnboardingDocumentAppService).GetMethod(nameof(StudentOnboardingDocumentAppService.UploadAsync))!;
+		upload.GetCustomAttribute<Volo.Abp.RemoteServiceAttribute>()!.IsEnabled.ShouldBeFalse();
+		var legacy = typeof(StudentOnboardingDocumentsController).GetMethod(nameof(StudentOnboardingDocumentsController.UploadLegacyAsync))!;
+		legacy.GetCustomAttribute<HttpPostAttribute>()!.Template.ShouldBe("/api/app/student-onboarding-document/upload/{caseId:guid}");
+		legacy.GetCustomAttribute<AuthorizeAttribute>()!.Policy.ShouldBe(ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.Edit);
+		legacy.GetCustomAttribute<AllowAnonymousAttribute>().ShouldBeNull();
+		legacy.ReturnType.ShouldBe(typeof(System.Threading.Tasks.Task<StudentOnboardingDocumentsDto>));
+		legacy.GetParameters().Single(parameter => parameter.Name == "documentTypeId").GetCustomAttribute<FromFormAttribute>().ShouldNotBeNull();
+		legacy.GetParameters().Single(parameter => parameter.Name == "concurrencyStamp").GetCustomAttribute<FromFormAttribute>().ShouldNotBeNull();
+	}
+
+	[Fact]
 	public void Student_evidence_requires_student_record_and_document_view_permissions_at_both_boundaries()
 	{
 		foreach (var boundary in new[] { typeof(StudentAdmissionEvidenceAppService), typeof(StudentAdmissionEvidenceController) })

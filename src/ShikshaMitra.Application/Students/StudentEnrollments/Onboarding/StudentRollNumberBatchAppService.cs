@@ -74,11 +74,11 @@ public partial class StudentRollNumberBatchAppService(IRepository<StudentRollNum
 		if (data.PolicyVersionId.HasValue) result.ExtraProperties["PolicyVersionId"] = data.PolicyVersionId.Value.ToString("D");
 		return result;
 	}
-	private async Task<StudentRollNumberBatch> GetScopedAsync(Guid id)
+	private async Task<StudentRollNumberBatch> GetScopedAsync(Guid id, bool write = false)
 	{
 		var item = await batches.FindAsync(x => x.TenantId == CurrentTenant.Id && x.Id == id)
 			?? throw new EntityNotFoundException(typeof(StudentRollNumberBatch), id);
-		await access.EnsureRowsAsync(item, false); return item;
+		await access.EnsureRowsAsync(item, write); return item;
 	}
 	private async Task<bool> CanWriteAsync(StudentRollNumberBatch item)
 	{

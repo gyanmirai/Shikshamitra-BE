@@ -144,11 +144,10 @@ public class StudentOnboardingRollRuleReader(OnboardingConfigurationManager conf
 		division.ExtraProperties[SequenceKey(yearId) + ":revision"] = Guid.NewGuid().ToString("N");
 		await divisions.UpdateAsync(division, false);
 	}
-	public async Task<string> GetAssignmentModeAsync(Guid yearId)
-	{
-		var settings = await configuration.GetAsync(yearId);
-		return settings == null ? "manual" : OnboardingRuleConfiguration.Text(settings.Root.GetProperty("rollNumber"), "assignmentMode", "both");
-	}
+	public async Task<string> GetAssignmentModeAsync(Guid yearId) => AssignmentMode(await configuration.GetAsync(yearId));
+
+	internal static string AssignmentMode(OnboardingRuleConfiguration? settings) =>
+		settings == null ? "manual" : OnboardingRuleConfiguration.Text(settings.Root.GetProperty("rollNumber"), "assignmentMode", "both");
 	public async Task<string> CaptureAsync(Guid studentId, Guid yearId, Guid standardId, Guid divisionId)
 	{
 		var settings = await configuration.GetAsync(yearId); if (settings == null) return "null";

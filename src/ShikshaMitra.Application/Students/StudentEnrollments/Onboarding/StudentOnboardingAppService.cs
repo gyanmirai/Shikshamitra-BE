@@ -281,9 +281,14 @@ public partial class StudentOnboardingAppService
 	public async Task EnsureCaseAccessAsync(Guid id)
 	{
 		var item = await GetCaseAsync(id);
+		await EnsureCaseRequirementsAsync(item);
+	}
+
+	private async Task EnsureCaseRequirementsAsync(StudentOnboardingCase item)
+	{
 		if (await CaptureAutomaticRequirementsAsync(item))
 		{
-			await RefreshProfileReadinessAsync(item, await stepRepository.GetListAsync(step => step.OnboardingCaseId == id),
+			await RefreshProfileReadinessAsync(item, await stepRepository.GetListAsync(step => step.OnboardingCaseId == item.Id),
 				Clock.Now, requirementsCaptured: true);
 			await CurrentUnitOfWork!.SaveChangesAsync();
 		}
@@ -389,6 +394,19 @@ public partial class StudentOnboardingAppService
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.Edit)]
 	public async Task<StudentOnboardingCaseDto> RefreshReadinessAsync(Guid id, string? concurrencyStamp)
 	{
+		var (onboardingCase, steps) = await RefreshReadinessCoreAsync(id, concurrencyStamp);
+		return await MapCaseAsync(onboardingCase, true, steps);
+	}
+
+	[RemoteService(false)]
+	[Authorize(ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.Edit)]
+	public async Task RefreshReadinessStateAsync(Guid id, string? concurrencyStamp)
+	{
+		await RefreshReadinessCoreAsync(id, concurrencyStamp);
+	}
+
+	private async Task<(StudentOnboardingCase Case, List<StudentOnboardingStep>? Steps)> RefreshReadinessCoreAsync(Guid id, string? concurrencyStamp)
+	{
 		var onboardingCase = await GetCaseAsync(id);
 		EnsureConcurrency(onboardingCase, concurrencyStamp);
 		if (onboardingCase.StudentEnrollmentId.HasValue)
@@ -396,7 +414,7 @@ public partial class StudentOnboardingAppService
 			await LinkSiblingParentAsync(onboardingCase);
 			await PrepareAutomaticPortalAccountsAsync(onboardingCase);
 			await RefreshProvisioningAsync(onboardingCase);
-			return await MapCaseAsync(onboardingCase, true);
+			return (onboardingCase, null);
 		}
 		var steps = await stepRepository.GetListAsync(item => item.OnboardingCaseId == id);
 		var now = DateTime.UtcNow;
@@ -405,10 +423,11 @@ public partial class StudentOnboardingAppService
 		await caseRepository.UpdateAsync(onboardingCase, false);
 		await AddEventAsync(id, "ReadinessRefreshed", "Profile, family, communication, document, and medical readiness were recalculated from Student records.");
 		await CurrentUnitOfWork!.SaveChangesAsync();
-		return await MapCaseAsync(onboardingCase, true, steps);
+		return (onboardingCase, steps);
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.Edit)]
+	[RemoteService(false)]
 	public Task<StudentOnboardingCaseDto> AssignOwnerAsync(Guid id, AssignStudentOnboardingOwnerDto input)
 	{
 		throw new Volo.Abp.BusinessException("Admissions.StaffAssignmentRetired", "Staff handling is recorded automatically in the activity history.");
@@ -753,11 +772,13 @@ public partial class StudentOnboardingAppService
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.Activate)]
 	public async Task<StudentOnboardingCaseDto> ActivateAsync(Guid id, ActivateStudentOnboardingDto input)
 	{
-        StudentOnboardingCaseDto activated;
+        StudentOnboardingCaseDto? activated = null;
 		try
 		{
 			using var activation = unitOfWorkManager.Begin(new AbpUnitOfWorkOptions { IsTransactional = true, IsolationLevel = System.Data.IsolationLevel.Serializable }, requiresNew: true);
-			activated = await ActivateCoreAsync(id, input);
+			var item = await ActivateCoreAsync(id, input);
+			if (!item.StudentEnrollmentId.HasValue || item.Status is StudentOnboardingStatus.Completed or StudentOnboardingStatus.Cancelled)
+				activated = await MapCaseAsync(item, true);
             await activation.CompleteAsync();
 		}
 		catch (Exception exception) when (exception is Volo.Abp.Data.AbpDbConcurrencyException ||
@@ -790,8 +811,7 @@ public partial class StudentOnboardingAppService
 			}
 			throw;
 		}
-        if (!activated.StudentEnrollmentId.HasValue || activated.Status is StudentOnboardingStatus.Completed or StudentOnboardingStatus.Cancelled) return activated;
-        return await PrepareActivatedAccessAsync(id);
+        return activated ?? await PrepareActivatedAccessAsync(id);
 	}
 
     private async Task<StudentOnboardingCaseDto> PrepareActivatedAccessAsync(Guid id)
@@ -828,7 +848,7 @@ public partial class StudentOnboardingAppService
         }
     }
 
-	private async Task<StudentOnboardingCaseDto> ActivateCoreAsync(Guid id, ActivateStudentOnboardingDto input)
+	private async Task<StudentOnboardingCase> ActivateCoreAsync(Guid id, ActivateStudentOnboardingDto input)
 	{
 		var onboardingCase = await GetCaseAsync(id);
 		if (onboardingCase.StudentEnrollmentId.HasValue)
@@ -838,7 +858,7 @@ public partial class StudentOnboardingAppService
 			await LazyServiceProvider.LazyGetRequiredService<ShikshaMitra.Finance.Fees.Collections.IAdmissionFinanceIntegration>()
 				.BindActivatedStudentAsync(onboardingCase.ApplicationId, onboardingCase.StudentId, onboardingCase.StudentEnrollmentId.Value);
 			await CurrentUnitOfWork!.SaveChangesAsync();
-			return await MapCaseAsync(onboardingCase, true);
+			return onboardingCase;
 		}
 		if (ShikshaMitra.Students.Records.StudentRecordAdmissionReturnService.ReturnTransitionId(onboardingCase).HasValue)
 			throw new BusinessException("Students:Records:InvalidReturnApplication");
@@ -908,7 +928,7 @@ public partial class StudentOnboardingAppService
 		await LazyServiceProvider.LazyGetRequiredService<ShikshaMitra.Finance.Fees.Collections.IAdmissionFinanceIntegration>()
 			.BindActivatedStudentAsync(onboardingCase.ApplicationId, onboardingCase.StudentId, enrollment.Id, prepareDeferredSelection);
 		await CurrentUnitOfWork!.SaveChangesAsync();
-		return await MapCaseAsync(onboardingCase, true);
+		return onboardingCase;
 	}
 
 	private async Task RecordActivationFailureAsync(Guid id, Exception exception)
@@ -1343,15 +1363,20 @@ public partial class StudentOnboardingAppService
 		if (reviewedReturn) await LazyServiceProvider.LazyGetRequiredService<ShikshaMitra.Students.Records.StudentRecordAdmissionReturnService>().ValidateOnboardingAsync(onboardingCase, !onboardingCase.StudentEnrollmentId.HasValue);
 		var student = await studentRepository.GetWithDetailsAsync(onboardingCase.StudentId) ??
 			throw new EntityNotFoundException(typeof(Student), onboardingCase.StudentId);
-		await RefreshIdentifierStepAsync(onboardingCase);
-		var documentStatus = await studentDocumentManager.GetRequiredDocumentsStatusAsync(student.Id);
-		var acceptedAdmissionDocumentTypes = await admissionEvidenceReader.GetAcceptedUploadDocumentTypeIdsAsync(student.Id);
-		var documentsReady = documentStatus.Where(item => item.documentType.IsRequired)
-			.All(item => item.uploadedDocument?.ValidatedAt.HasValue == true ||
-				acceptedAdmissionDocumentTypes.Contains(item.documentType.Id));
+		await RefreshIdentifierStepAsync(onboardingCase, student, steps);
+		var application = await applicationRepository.GetAsync(onboardingCase.ApplicationId);
+		bool documentsReady;
 		if (onboardingCase.ExtraProperties.ContainsKey("DocumentPoliciesSnapshot"))
 			documentsReady = await LazyServiceProvider.LazyGetRequiredService<OnboardingRequirementSnapshotService>()
-				.DocumentsReadyAsync(onboardingCase, await applicationRepository.GetAsync(onboardingCase.ApplicationId));
+				.DocumentsReadyAsync(onboardingCase, application);
+		else
+		{
+			var documentStatus = await studentDocumentManager.GetRequiredDocumentsStatusAsync(student.Id);
+			var acceptedAdmissionDocumentTypes = await admissionEvidenceReader.GetAcceptedUploadDocumentTypeIdsAsync(student.Id);
+			documentsReady = documentStatus.Where(item => item.documentType.IsRequired)
+				.All(item => item.uploadedDocument?.ValidatedAt.HasValue == true ||
+					acceptedAdmissionDocumentTypes.Contains(item.documentType.Id));
+		}
 		if (onboardingCase.ExtraProperties.ContainsKey("ReadinessRulesSnapshot"))
 			foreach (var step in steps.Where(s => s.Key is StudentOnboardingStepKeys.Identity or StudentOnboardingStepKeys.Family or StudentOnboardingStepKeys.Communication or StudentOnboardingStepKeys.MedicalAndPreviousSchool)) step.SetRequired(false);
 		// Admission verifies the applicant, but a returning/reused Student may still have
@@ -1409,9 +1434,8 @@ public partial class StudentOnboardingAppService
 		// Fees remain visible in their own section but do not gate academic activation.
 		// Required account/service handoffs are checked independently after enrollment.
 		serviceStep.SetRequired(false);
-		var feeApplication = await applicationRepository.GetAsync(onboardingCase.ApplicationId);
-		if (await admissionFeeSelectionReader.IsConfirmedAsync(feeApplication)) serviceStep.Complete(null, at,
-            feeApplication.GetFeeSelection()?.OnboardingConfirmedAt == null ? "Confirmed and fully paid during Admissions." : "Fee structure confirmed. Payment is handled separately by Finance.");
+		if (await admissionFeeSelectionReader.IsConfirmedAsync(application)) serviceStep.Complete(null, at,
+            application.GetFeeSelection()?.OnboardingConfirmedAt == null ? "Confirmed and fully paid during Admissions." : "Fee structure confirmed. Payment is handled separately by Finance.");
 		else serviceStep.Reset("Fees pending. Fee assignment and payment do not block activation.");
 		await stepRepository.UpdateAsync(serviceStep, false);
 		SetComputedStep(steps, StudentOnboardingStepKeys.Identity,
@@ -1459,7 +1483,6 @@ public partial class StudentOnboardingAppService
 	private async Task EnsureServiceHandoffsAsync(StudentOnboardingCase onboardingCase)
 	{
 		var policy = await ResolvePolicyAsync(onboardingCase);
-		var configuration = await configurationManager.GetAsync(onboardingCase.AcademicYearId);
 		var rules = await ReadSavedRulesAsync(onboardingCase);
 		// Optional services need an explicit family/staff selection. Until that selection is stored,
 		// do not fabricate transport, hostel, meal, uniform, device, library, or health requests.
@@ -1515,7 +1538,8 @@ public partial class StudentOnboardingAppService
 		var offering = listReadContext != null ? listReadContext.Offerings.GetValueOrDefault(onboardingCase.OfferingId)
 			: await offeringRepository.FindAsync(onboardingCase.OfferingId);
 		if (!onboardingCase.HasCampusSnapshot) onboardingCase.UseLegacyCampusId(offering?.CampusId);
-		var detailReadContext = useDetailReadContext ? await LoadDetailReadContextAsync(onboardingCase) : null;
+		var detailReadContext = useDetailReadContext || includeEvents && listReadContext == null
+			? await LoadDetailReadContextAsync(onboardingCase) : null;
 		var currentEnrollments = listReadContext?.CurrentEnrollments ?? await LoadCurrentEnrollmentReadAsync([onboardingCase]);
 		var academicYear = listReadContext == null && detailReadContext == null ? await academicYearRepository.FindAsync(onboardingCase.AcademicYearId) : null;
 		var board = listReadContext == null && detailReadContext == null ? await boardRepository.FindAsync(onboardingCase.IntendedBoardId) : null;
@@ -1525,14 +1549,11 @@ public partial class StudentOnboardingAppService
 			? await divisionRepository.FindAsync(onboardingCase.DivisionId.Value)
 			: null;
 		var student = detailReadContext != null ? detailReadContext.Student : listReadContext != null ? null : includeEvents
-			? await studentRepository.GetWithDetailsAsync(onboardingCase.StudentId)
+			? await studentRepository.GetCredentialsProfileAsync(onboardingCase.StudentId, trackChanges: true)
 			: await studentRepository.FindAsync(onboardingCase.StudentId);
 		var listStudent = listReadContext?.Students.GetValueOrDefault(onboardingCase.StudentId);
 		var listDivision = onboardingCase.DivisionId.HasValue ? listReadContext?.Divisions.GetValueOrDefault(onboardingCase.DivisionId.Value) : null;
 		var readDivision = detailReadContext?.Division ?? listDivision;
-		var owner = listReadContext == null && onboardingCase.AssignedToUserId.HasValue
-			? await identityUserRepository.FindAsync(onboardingCase.AssignedToUserId.Value)
-			: null;
 		// Capture above must still run in its original per-case order. If it changed
 		// requirements, loadedSteps contains the freshly refreshed authoritative rows.
 		var steps = loadedSteps ?? (listReadContext != null ? listReadContext.Steps[onboardingCase.Id].ToList()
@@ -1561,7 +1582,10 @@ public partial class StudentOnboardingAppService
 		var studentAccount = handoffs.Find(h => h.ServiceKey == "student-account");
 		var guardianAccount = handoffs.Find(h => h.ServiceKey == "guardian-account");
 		var accountPolicy = !onboardingCase.StudentEnrollmentId.HasValue ? await ResolvePolicyAsync(onboardingCase) : null;
-		var accountRules = await ReadSavedRulesAsync(onboardingCase, configurations);
+		var accountRules = await ReadSavedRulesAsync(onboardingCase,
+			!onboardingCase.StudentEnrollmentId.HasValue && configurations == null
+				? new Dictionary<Guid, OnboardingRuleConfiguration?> { [onboardingCase.AcademicYearId] = accountConfiguration }
+				: configurations);
 		var credentialReadiness = await ReadCredentialReadinessAsync(onboardingCase, accountRules, listReadContext: listReadContext);
 		var satisfied = steps.Count(step => IsSatisfied(step.Status));
 		var primaryBlocker = StudentOnboardingWorkSummary.PrimaryBlocker(steps, requiredHandoffs);
@@ -1588,9 +1612,9 @@ public partial class StudentOnboardingAppService
 			SelectedFeeStructureId = feeSelection?.StructureId,
 			FeeStructureConfirmed = feeConfirmed,
 			GrNumberLocked = onboardingCase.IsIdentifierLocked("gr") || (listStudent?.IsIdentifierLocked("gr") ?? student?.IsIdentifierLocked("gr")) == true ||
-				(listReadContext != null || detailReadContext != null ? readDivision?.IsIdentifierLocked(onboardingCase.AcademicYearId, "gr") == true : await IsDivisionIdentifierGroupLockedAsync(onboardingCase.DivisionId, onboardingCase.AcademicYearId, "gr")),
+				(listReadContext != null || detailReadContext != null ? readDivision?.IsIdentifierLocked(onboardingCase.AcademicYearId, "gr") == true : division != null && IsIdentifierGroupLocked(division.ExtraProperties, onboardingCase.AcademicYearId, "gr")),
 			RollNumberLocked = onboardingCase.IsIdentifierLocked("roll") || (listStudent?.IsRollNumberLocked(onboardingCase.AcademicYearId, onboardingCase.DivisionId) ?? student?.IsRollNumberLocked(onboardingCase.AcademicYearId, onboardingCase.DivisionId)) == true ||
-				(listReadContext != null || detailReadContext != null ? readDivision?.IsIdentifierLocked(onboardingCase.AcademicYearId, "roll") == true : await IsDivisionIdentifierGroupLockedAsync(onboardingCase.DivisionId, onboardingCase.AcademicYearId, "roll")),
+				(listReadContext != null || detailReadContext != null ? readDivision?.IsIdentifierLocked(onboardingCase.AcademicYearId, "roll") == true : division != null && IsIdentifierGroupLocked(division.ExtraProperties, onboardingCase.AcademicYearId, "roll")),
 			RollChangeReasonRequired = accountConfiguration?.ResolveRule("rollNumber", onboardingCase, Clock.Now) is { } rollSettings && OnboardingRuleConfiguration.Boolean(rollSettings, "requireChangeReason"),
 			RollNumberRuleName = includeEvents && onboardingCase.DivisionId.HasValue && !onboardingCase.RollNumber.HasValue &&
 				onboardingCase.Status is not (StudentOnboardingStatus.Completed or StudentOnboardingStatus.Cancelled)
@@ -1635,6 +1659,7 @@ public partial class StudentOnboardingAppService
 			GrNumber = listStudent?.GrNumber ?? student?.GrNumber ?? (listStudent?.GrNo ?? student?.GrNo)?.ToString() ?? reservedIdentifier?.Value,
 			RollNumber = onboardingCase.RollNumber,
 			RollAssignmentMode = listReadContext != null ? listReadContext.RollAssignmentModes[onboardingCase.AcademicYearId]
+				: !onboardingCase.StudentEnrollmentId.HasValue ? StudentOnboardingRollRuleReader.AssignmentMode(accountConfiguration)
 				: await LazyServiceProvider.LazyGetRequiredService<StudentOnboardingRollRuleReader>().GetAssignmentModeAsync(onboardingCase.AcademicYearId),
 			StudentEnrollmentId = onboardingCase.StudentEnrollmentId,
 			CurrentEnrollment = currentEnrollments.GetValueOrDefault(onboardingCase.Id),

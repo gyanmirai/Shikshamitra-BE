@@ -141,11 +141,6 @@ public class StudentOnboardingController(IStudentOnboardingAppService service) :
 		Guid id, [FromQuery] string? concurrencyStamp) =>
 		Result.Success(await service.RefreshReadinessAsync(id, concurrencyStamp));
 
-	[HttpPut("{id:guid}/owner")]
-	[Authorize(ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.Edit)]
-	public async Task<Result<StudentOnboardingCaseDto>> AssignOwnerAsync(
-		Guid id, AssignStudentOnboardingOwnerDto input) => Result.Success(await service.AssignOwnerAsync(id, input));
-
 	[HttpPut("{id:guid}/admission-route")]
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.Edit)]
 	public async Task<Result<StudentOnboardingCaseDto>> SetAdmissionRouteAsync(Guid id, SetStudentOnboardingRouteDto input) =>

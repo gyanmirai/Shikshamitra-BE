@@ -1,16 +1,10 @@
 using System;
-using System.Security.Claims;
 using System.Text.Json;
 using System.Threading.Tasks;
-using Microsoft.AspNetCore.Authorization;
-using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using ShikshaMitra.Finance.Fees.Collections;
-using ShikshaMitra.Finance.Fees.Collections.Dtos;
 using Shouldly;
 using Volo.Abp;
-using Volo.Abp.Authorization;
-using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
 using Xunit;
 
@@ -30,15 +24,10 @@ public class AdmissionPaymentCompletionReader_Tests
 	{
 		var (application, stage, definition) = Fixture(rule);
 		var finance = Substitute.For<IAdmissionFinanceIntegration>();
-		finance.IsSettledForOnboardingAsync(application.Id).Returns(cleared);
-		var collections = Substitute.For<IAdmissionFeeCollectionAppService>();
-		collections.GetSummaryAsync(application.Id).Returns(new AdmissionFeeCollectionDto
-		{ AccountId = cleared || outstanding > 0 ? Guid.NewGuid() : null, ConfirmedPaidAmount = confirmed, OutstandingAmount = outstanding });
-		var state = await Reader(finance, collections).ReadAsync(application, stage, true);
+		finance.ReadPaymentProgressAsync(application.Id).Returns(new AdmissionPaymentProgress(cleared, true, cleared || outstanding > 0 ? confirmed : 0));
+		var state = await Reader(finance).ReadAsync(application, stage, true);
 		state.CanComplete.ShouldBe(allowed);
-		if (cleared) collections.ReceivedCalls().ShouldBeEmpty();
-		collections.ReceivedCalls().ShouldAllBe(call => call.GetMethodInfo().Name == "GetSummaryAsync");
-		finance.ReceivedCalls().ShouldAllBe(call => call.GetMethodInfo().Name == "IsSettledForOnboardingAsync");
+		await finance.Received(1).ReadPaymentProgressAsync(application.Id);
 	}
 
 	[Theory]
@@ -49,12 +38,9 @@ public class AdmissionPaymentCompletionReader_Tests
 		var (application, stage, definition) = Fixture("partial");
 		application.RecordFinanceFeePayment(Guid.NewGuid()); // historical flag alone is never settlement
 		var finance = Substitute.For<IAdmissionFinanceIntegration>();
-		var collections = Substitute.For<IAdmissionFeeCollectionAppService>();
-		collections.GetSummaryAsync(application.Id).Returns(new AdmissionFeeCollectionDto
-		{ AccountId = Guid.NewGuid(), HasPaymentEvidence = true, ConfirmedPaidAmount = 0m, PendingVerificationAmount = 50m, OutstandingAmount = 150m });
-		var state = await Reader(finance, collections, readAllowed).ReadAsync(application, stage, true);
+		finance.ReadPaymentProgressAsync(application.Id).Returns(new AdmissionPaymentProgress(false, readAllowed, 0m, readAllowed ? 50m : 0m));
+		var state = await Reader(finance).ReadAsync(application, stage, true);
 		state.CanComplete.ShouldBeFalse(); state.CanDeferCollection.ShouldBeTrue(); state.Blocker.ShouldNotBeNull();
-		if (!readAllowed) collections.ReceivedCalls().ShouldBeEmpty();
 	}
 
 	[Theory]
@@ -64,8 +50,8 @@ public class AdmissionPaymentCompletionReader_Tests
 	{
 		var (application, stage, definition) = Fixture("full", later);
 		var finance = Substitute.For<IAdmissionFinanceIntegration>();
-		finance.IsSettledForOnboardingAsync(application.Id).Returns(true);
-		var result = await Reader(finance, Substitute.For<IAdmissionFeeCollectionAppService>()).ReadAsync(application, stage, active);
+		finance.ReadPaymentProgressAsync(application.Id).Returns(new AdmissionPaymentProgress(true, false));
+		var result = await Reader(finance).ReadAsync(application, stage, active);
 		result.CanDeferCollection.ShouldBe(active); result.CanComplete.ShouldBe(active);
 	}
 
@@ -74,10 +60,9 @@ public class AdmissionPaymentCompletionReader_Tests
 	{
 		var (application, stage, definition) = Fixture("full", selection: false);
 		var finance = Substitute.For<IAdmissionFinanceIntegration>();
-		var collections = Substitute.For<IAdmissionFeeCollectionAppService>();
-		var result = await Reader(finance, collections).ReadAsync(application, stage, true);
+		var result = await Reader(finance).ReadAsync(application, stage, true);
 		result.CanComplete.ShouldBeFalse(); result.Status.ShouldBe("feeStructureRequired");
-		finance.ReceivedCalls().ShouldBeEmpty(); collections.ReceivedCalls().ShouldBeEmpty();
+		finance.ReceivedCalls().ShouldBeEmpty();
 	}
 
 	[Fact]
@@ -85,8 +70,8 @@ public class AdmissionPaymentCompletionReader_Tests
 	{
 		var (application, stage, definition) = Fixture("partial");
 		var finance = Substitute.For<IAdmissionFinanceIntegration>();
-		finance.IsSettledForOnboardingAsync(application.Id).Returns(Task.FromException<bool>(new BusinessException("Finance:NotPrepared")));
-		var result = await Reader(finance, Substitute.For<IAdmissionFeeCollectionAppService>()).ReadAsync(application, stage, true);
+		finance.ReadPaymentProgressAsync(application.Id).Returns(Task.FromException<AdmissionPaymentProgress>(new BusinessException("Finance:NotPrepared")));
+		var result = await Reader(finance).ReadAsync(application, stage, true);
 		result.CanComplete.ShouldBeFalse(); result.CanDeferCollection.ShouldBeTrue(); result.Blocker.ShouldNotBeNull().ShouldContain("could not verify");
 	}
 
@@ -98,22 +83,14 @@ public class AdmissionPaymentCompletionReader_Tests
 			definition.Id, "PAY2", "Second payment", AdmissionWorkflowStageType.Payment, 1, true);
 		application.SetCurrentStage(next.Id);
 		var finance = Substitute.For<IAdmissionFinanceIntegration>();
-		finance.IsSettledForOnboardingAsync(application.Id).Returns(true);
-		var result = await Reader(finance, Substitute.For<IAdmissionFeeCollectionAppService>())
+		finance.ReadPaymentProgressAsync(application.Id).Returns(new AdmissionPaymentProgress(true, false));
+		var result = await Reader(finance)
 			.ReadAsync(application, next, true, first.Id);
 		result.CanComplete.ShouldBeTrue();
 	}
 
-	private static AdmissionPaymentCompletionReader Reader(IAdmissionFinanceIntegration finance, IAdmissionFeeCollectionAppService collections, bool readAllowed = true)
-	{
-		var authorization = Substitute.For<IAbpAuthorizationService>();
-		authorization.CurrentPrincipal.Returns(new ClaimsPrincipal(new ClaimsIdentity()));
-		authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
-			.Returns(Task.FromResult(readAllowed ? AuthorizationResult.Success() : AuthorizationResult.Failed()));
-		return new(
-			Substitute.For<IRepository<AdmissionApplicationStageInstance, Guid>>(), finance, collections)
-		{ LazyServiceProvider = new AbpLazyServiceProvider(new ServiceCollection().AddSingleton<IAuthorizationService>(authorization).BuildServiceProvider()) };
-	}
+	private static AdmissionPaymentCompletionReader Reader(IAdmissionFinanceIntegration finance) =>
+		new(Substitute.For<IRepository<AdmissionApplicationStageInstance, Guid>>(), finance);
 
 	private static (AdmissionApplication, AdmissionApplicationStageInstance, AdmissionWorkflowStageDefinition) Fixture(string rule, bool later = true, bool selection = true)
 	{

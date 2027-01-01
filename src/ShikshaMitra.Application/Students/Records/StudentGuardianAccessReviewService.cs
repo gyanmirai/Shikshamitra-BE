@@ -34,15 +34,18 @@ public class StudentGuardianAccessReviewService(IRepository<StudentGuardianAcces
 	}
 	public async Task<List<StudentGuardianPortalLinkDto>> GetLinksAsync(Guid studentId)
 	{
-		var rows = await links.GetListAsync(l => l.TenantId == CurrentTenant.Id && l.StudentId == studentId && l.AccountType == "guardian");
-		var result = new List<StudentGuardianPortalLinkDto>();
-		foreach (var link in rows)
+		var linked = await links.GetListAsync(link => link.TenantId == CurrentTenant.Id && link.StudentId == studentId && link.AccountType == "guardian");
+		if (linked.Count == 0) return [];
+		var userIds = linked.Select(link => link.UserId).Distinct().ToArray();
+		var byId = (await users.GetListByIdsAsync(userIds)).Where(user => user.TenantId == CurrentTenant.Id).ToDictionary(user => user.Id);
+		return linked.Where(link => byId.ContainsKey(link.UserId)).Select(link =>
 		{
-			var user = await users.FindAsync(link.UserId);
-			if (user == null || user.TenantId != CurrentTenant.Id) continue;
-			result.Add(new() { LinkId = link.Id, UserId = user.Id, Relationship = link.Relationship, Email = user.Email,
-				EmailConfirmed = user.EmailConfirmed, IsActive = user.IsActive });
-		}
-		return result;
+			var user = byId[link.UserId];
+			return new StudentGuardianPortalLinkDto
+			{
+				LinkId = link.Id, UserId = user.Id, Relationship = link.Relationship, Email = user.Email,
+				EmailConfirmed = user.EmailConfirmed, IsActive = user.IsActive
+			};
+		}).ToList();
 	}
 }

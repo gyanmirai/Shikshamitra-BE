@@ -20,9 +20,13 @@ public class AdmissionPaymentApiContract_Tests
 	public void Payment_operations_require_distinct_permissions_at_both_boundaries(
 		string method, string permission)
 	{
-		foreach (var boundary in new[] { typeof(AdmissionPaymentAppService), typeof(AdmissionPaymentsController) })
-			boundary.GetMethod(method)!.GetCustomAttributes<AuthorizeAttribute>()
+		typeof(AdmissionPaymentAppService).GetMethod(method)!.GetCustomAttributes<AuthorizeAttribute>()
+			.Select(item => item.Policy).ShouldContain(permission);
+		if (method == nameof(AdmissionPaymentAppService.GetAsync))
+			typeof(AdmissionPaymentsController).GetMethod(method)!.GetCustomAttributes<AuthorizeAttribute>()
 				.Select(item => item.Policy).ShouldContain(permission);
+		else
+			typeof(AdmissionPaymentsController).GetMethod(method).ShouldBeNull();
 	}
 
 	[Fact]

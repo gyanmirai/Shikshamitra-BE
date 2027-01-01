@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
+using ShikshaMitra.Students.Records;
 using ShikshaMitra.Students.StudentEnrollments.Onboarding;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
@@ -36,24 +37,26 @@ public class StudentPortalAccessService(
 	internal static bool IsVerifiedAccount(IdentityUser? user) => user is { IsActive: true, EmailConfirmed: true,
 		ShouldChangePasswordOnNextLogin: false } && !string.IsNullOrWhiteSpace(user.Email);
 
-	private async Task<IReadOnlyList<StudentPortalAccountDto>> GetAssociationsAsync(Guid? userId, bool enforceAppAccess)
+	private async Task<IReadOnlyList<StudentPortalAccountDto>> GetAssociationsAsync(Guid? userId, bool enforceAppAccess, Guid? studentId = null)
 	{
 		if (!CurrentTenant.Id.HasValue || !userId.HasValue) throw new AbpAuthorizationException();
 		var user = await users.FindAsync(x => x.Id == userId.Value && x.TenantId == CurrentTenant.Id);
 		if (user == null || !IsVerifiedAccount(user)) throw new AbpAuthorizationException();
 
-		var activeLinks = await links.GetListAsync(x => x.TenantId == CurrentTenant.Id && x.UserId == user.Id &&
+		var activeLinks = await links.GetListAsync(x => x.TenantId == CurrentTenant.Id && x.UserId == user.Id && (!studentId.HasValue || x.StudentId == studentId.Value) &&
 			(x.AccountType == "guardian" || (x.AccountType == "student" && x.Relationship == "self")));
 		var studentQuery = await students.GetQueryableAsync();
 		// Association lists need names, not the Student aggregate's auto-included relationships.
-		var selfStudents = await AsyncExecuter.ToListAsync(studentQuery.Where(x => x.TenantId == CurrentTenant.Id && x.UserId == user.Id && x.Status != StudentLifeCycleStatusEnum.Left)
+		var selfStudents = await AsyncExecuter.ToListAsync(studentQuery.Where(x => x.TenantId == CurrentTenant.Id && x.UserId == user.Id &&
+			(!studentId.HasValue || x.Id == studentId.Value) && x.Status != StudentLifeCycleStatusEnum.Left)
 			.Select(x => new PersonalStudent { Id = x.Id, FirstName = x.FirstName, LastName = x.LastName }));
-		List<StudentPortalAccountLink> selfLinkHistory;
+		List<Guid> selfLinkHistory;
 		// A soft-deleted explicit self link must not regain access through Student.UserId.
 		// Tenant filtering remains enabled while inspecting revocations.
 		using (dataFilter.Disable<ISoftDelete>())
-			selfLinkHistory = await links.GetListAsync(x => x.TenantId == CurrentTenant.Id && x.UserId == user.Id &&
-				x.AccountType == "student" && x.Relationship == "self");
+			selfLinkHistory = await AsyncExecuter.ToListAsync((await links.GetQueryableAsync())
+				.Where(x => x.TenantId == CurrentTenant.Id && x.UserId == user.Id && (!studentId.HasValue || x.StudentId == studentId.Value) &&
+					x.AccountType == "student" && x.Relationship == "self").Select(x => x.StudentId));
 
 		var linkedIds = activeLinks.Select(x => x.StudentId).Distinct().ToArray();
 		var linkedStudents = linkedIds.Length == 0 ? [] :
@@ -78,14 +81,21 @@ public class StudentPortalAccessService(
 				result.Add(Map(student, user, link.AccountType, link.Relationship));
 		}
 		foreach (var student in selfStudents)
-			if (!selfLinkHistory.Any(x => x.StudentId == student.Id) && !off.Any(x => x.StudentId == student.Id && x.UserId == null))
+			if (!selfLinkHistory.Contains(student.Id) && !off.Any(x => x.StudentId == student.Id && x.UserId == null))
 				result.Add(Map(student, user, "student", "self"));
 		return result;
 	}
 
-	public async Task<Student> ResolveStudentAsync(Guid? studentId)
+	public Task<Student> ResolveStudentAsync(Guid? studentId)
 	{
-		var owned = (await GetMyStudentsAsync()).Where(x => !studentId.HasValue || x.StudentId == studentId.Value).ToList();
+		var read = studentId.HasValue ? StudentProfileReadContext.Get(CurrentUnitOfWork, CurrentTenant.Id, CurrentUser.Id, studentId.Value) : null;
+		return read == null ? ResolveStudentForUserAsync(CurrentUser.Id, studentId) :
+			read.ReadAsync("portal:authorized-student", () => ResolveStudentForUserAsync(CurrentUser.Id, studentId));
+	}
+
+	internal async Task<Student> ResolveStudentForUserAsync(Guid? userId, Guid? studentId)
+	{
+		var owned = await GetAssociationsAsync(userId, enforceAppAccess: true, studentId: studentId);
 		if (owned.Count == 0) throw new AbpAuthorizationException();
 		if (owned.Select(x => x.StudentId).Distinct().Count() != 1)
 			throw new BusinessException(StudentOnboardingErrorCodes.PortalAccountInvalid).WithData("Reason", "Select one linked student.");

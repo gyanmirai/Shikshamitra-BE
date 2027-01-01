@@ -32,7 +32,7 @@ public class MobileStudentPhotoAppService(StudentPortalPhotoAuthority authority,
 	public async Task<StudentPhotoInfoDto> GetInfoAsync(Guid studentId)
 	{
 		var student = await authority.EnsureAsync(studentId, false);
-		var snapshot = StudentRecordPayloadService.Hash(await payloads.CaptureAsync(studentId, "photo"));
+		var snapshot = StudentRecordPayloadService.Hash(StudentRecordPayloadService.CapturePhoto(student));
 		var photoChanges = (await changes.GetQueryableAsync()).Where(x => x.TenantId == CurrentTenant.Id && x.StudentId == studentId && x.Section == "photo" && x.RequiredApprovals == 0);
 		var active = await AsyncExecuter.ToListAsync(photoChanges.Where(x => x.Status == "Approved" || x.Status == "Scheduled")
 			.OrderByDescending(x => x.CreationTime).ThenByDescending(x => x.Id));
@@ -110,7 +110,7 @@ public class MobileStudentPhotoAppService(StudentPortalPhotoAuthority authority,
 					(x.Status == "Approved" || x.Status == "Scheduled"));
 				if (active.Any(x => x.GetProperty<string>("Origin") == PortalOrigin)) throw new BusinessException("Students:Records:PhotoChangePending");
 				await payloads.EnsurePhotoDraftAsync(studentId, CurrentUser.GetId(), json);
-				var before = await payloads.CaptureAsync(studentId, "photo");
+				var before = StudentRecordPayloadService.CapturePhoto(allowed);
 				if (StudentRecordPayloadService.Hash(before) != input.ExpectedSnapshot) throw new BusinessException("Students:Records:StaleSnapshot");
 				var year = allowed.AcademicYearId ?? throw new BusinessException("Students:Records:EnrollmentMissing");
 				var policy = await policies.ResolveAsync(year);

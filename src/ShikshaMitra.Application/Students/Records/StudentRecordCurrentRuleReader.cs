@@ -59,7 +59,11 @@ public class StudentRecordCurrentRuleReader(IStudentRepository students, IPermis
 					values[target.Value.Section] = section;
 				}
 				if (target.Value.Section == "general" && IsComplianceField(field.BindingKey) && !section.ContainsKey("aadharNo"))
-					section = readSection != null ? await readSection("general") : JsonNode.Parse(await CaptureSectionAsync(studentId, "general", scope))!.AsObject();
+				{
+					if (!values.TryGetValue("general:compliance", out var complianceSection))
+						values["general:compliance"] = complianceSection = readSection != null ? await readSection("general") : JsonNode.Parse(await CaptureSectionAsync(studentId, "general", scope))!.AsObject();
+					section = complianceSection;
+				}
 				JsonNode? node = section;
 				foreach (var part in target.Value.Path.Split('.')) node = node is JsonObject obj ? obj[part] : null;
 				source.CurrentValues[field.Code] = allFields && IsLocationField(field) && node is JsonObject

@@ -79,7 +79,14 @@ public partial class StudentRecordChangeAppService(
 			includeFamilyEmailRelationships));
 		return new(count, result);
 	}
-	public async Task<StudentRecordChangeDto> GetAsync(Guid id) => await MapAsync(await GetScopedAsync(id), true);
+	public async Task<StudentRecordChangeDto> GetAsync(Guid id)
+	{
+		var item = await changes.FindAsync(x => x.Id == id && x.TenantId == CurrentTenant.Id)
+			?? throw new EntityNotFoundException(typeof(StudentRecordChange), id);
+		using var profileRead = access.BeginProfileRead(item.StudentId);
+		await access.EnsureReadableAsync(item.StudentId);
+		return await MapAsync(item, true);
+	}
 	public async Task<StudentRecordSectionSnapshotDto> GetSnapshotAsync(Guid studentId, string section)
 	{
 		if (section == PlacementSection) throw new BusinessException(StudentRecordsErrorCodes.PlacementChangeRetired);

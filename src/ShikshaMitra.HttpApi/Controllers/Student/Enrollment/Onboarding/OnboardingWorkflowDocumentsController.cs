@@ -24,11 +24,6 @@ public class OnboardingWorkflowDocumentsController(IOnboardingWorkflowDocumentsA
 	[Authorize(Permissions.AdmissionDocuments.Upload)]
 	public async Task<Result<AdmissionDocumentVerificationDto>> UploadAsync(Guid id, Guid stageId, string code, [FromForm] AdmissionDocumentUploadInput input) => Result.Success(await service.UploadAsync(id, stageId, code, input));
 
-	[HttpPost("{stageId:guid}/{code}/original")]
-	[Authorize(Permissions.StudentOnboarding.Edit)]
-	[Authorize(Permissions.AdmissionDocuments.RecordOriginal)]
-	public async Task<Result<AdmissionDocumentVerificationDto>> RecordOriginalAsync(Guid id, Guid stageId, string code, AdmissionDocumentActionInput input) => Result.Success(await service.RecordOriginalAsync(id, stageId, code, input));
-
 	[HttpPost("{stageId:guid}/{code}/physical-original-check")]
 	[Authorize(Permissions.StudentOnboarding.Edit)]
 	[Authorize(Permissions.AdmissionDocuments.RecordOriginal)]

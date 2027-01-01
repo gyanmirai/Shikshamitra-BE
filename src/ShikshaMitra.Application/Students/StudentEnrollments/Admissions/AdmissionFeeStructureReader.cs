@@ -25,7 +25,7 @@ public class AdmissionFeeStructureReader(
 {
 	public static string ReferenceCurrency => new StudentFeeAssignmentPreviewDto().Currency;
 	public async Task<List<AdmissionFeeStructureCandidateDto>> GetCandidatesAsync(AdmissionApplication application,
-		bool includeClassDefault = true)
+		bool includeClassDefault = true, Guid? selectedStructureId = null)
 	{
 		var offering = await offerings.GetAsync(application.AdmissionOfferingId);
 		var cycle = await cycles.GetAsync(application.AdmissionCycleId);
@@ -34,7 +34,8 @@ public class AdmissionFeeStructureReader(
 		var metadataIds = (await metadata.GetListAsync(m => m.TenantId == application.TenantId && m.AcademicYearId == cycle.AcademicYearId &&
 			m.AcademicBoardId == offering.BoardId && m.AcademicMediumId == offering.MediumId)).Select(m => m.Id).ToArray();
 		var rows = await structures.GetListAsync(s => s.TenantId == application.TenantId && s.IsLocked && s.StandardId == offering.StandardId &&
-			Enumerable.Contains(metadataIds, s.FeeStructureMetadataId));
+			Enumerable.Contains(metadataIds, s.FeeStructureMetadataId) &&
+			(!selectedStructureId.HasValue || s.Id == selectedStructureId.Value));
 		var replaced = await PublishedFeeStructureSelection.GetReplacedIdsAsync(structures,
 			rows.Select(row => row.Id).ToArray());
 		var retainedId = application.GetFeeSelection()?.StructureId;
@@ -67,7 +68,7 @@ public class AdmissionFeeStructureReader(
 	public async Task<AdmissionFeeSelectionSnapshot> CreateSnapshotAsync(AdmissionApplication application, Guid ownerStageId,
 		string? currency, SaveAdmissionFeeSelectionDto input, Guid actorId)
 	{
-		var structure = (await GetCandidatesAsync(application, includeClassDefault: false)).SingleOrDefault(s => s.StructureId == input.StructureId)
+		var structure = (await GetCandidatesAsync(application, includeClassDefault: false, selectedStructureId: input.StructureId)).SingleOrDefault(s => s.StructureId == input.StructureId)
 			?? throw new BusinessException(AdmissionFeeSelectionErrorCodes.InvalidSelection,
 				"Choose a published fee structure for this application's academic year and class.");
 		if (input.OptionalHeadIds == null || input.OptionalHeadIds.Count > 100 ||

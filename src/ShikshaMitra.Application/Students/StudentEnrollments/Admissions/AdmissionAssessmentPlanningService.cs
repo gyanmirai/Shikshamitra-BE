@@ -100,7 +100,7 @@ public partial class AdmissionAssessmentPlanningService(
 			"startsat desc" => query.OrderByDescending(item => item.StartsAt).ThenBy(item => item.Id), _ => query.OrderBy(item => item.StartsAt).ThenBy(item => item.Id) };
 		var rows = await AsyncExecuter.ToListAsync(ordered.Skip(input.SkipCount).Take(input.MaxResultCount));
 		await scheduling.EnrichReservationsAsync(rows);
-		var scopes = await sessionService.GetScopesAsync();
+		var scopes = await sessionService.GetScopesAsync(AdmissionAssessmentSessionService.GetOfferingIds(rows));
 		var staffIds = rows.Where(item => item.InterviewerId.HasValue).Select(item => item.InterviewerId!.Value).Distinct().ToArray();
 		var names = (await employees.GetListAsync(item => Enumerable.Contains(staffIds, item.Id))).ToDictionary(item => item.Id, item => item.EmployeeName);
 		return new(total, rows.Select(row => Map(row, scopes, names)).ToList());
@@ -111,7 +111,7 @@ public partial class AdmissionAssessmentPlanningService(
 		var session = await sessionService.GetAsync(id, false);
 		await scheduling.EnrichReservationsAsync([session]);
 		var names = session.InterviewerId.HasValue ? (await employees.GetListAsync(item => item.Id == session.InterviewerId)).ToDictionary(item => item.Id, item => item.EmployeeName) : [];
-		return Map(session, await sessionService.GetScopesAsync(), names);
+		return Map(session, await sessionService.GetScopesAsync(AdmissionAssessmentSessionService.GetOfferingIds([session])), names);
 	}
 	public async Task<List<AdmissionAssessmentInterviewSlotDto>> GetSlotsAsync(Guid id)
 	{
@@ -211,7 +211,7 @@ public partial class AdmissionAssessmentPlanningService(
 	{
 		await LazyServiceProvider.LazyGetRequiredService<AdmissionVersionDeploymentService>().LockAsync();
 		await resourceLock.AcquireAsync(CurrentTenant.Id, [input.RoomId.GetValueOrDefault(), input.InterviewerId.GetValueOrDefault()]);
-		var plan = await PrepareAsync(input, null, null);
+		var plan = await PrepareAsync(input, null, null, includeBookingPreview: false);
 		var session = await CreateEntityAsync(input, plan);
 		return await GetAsync(session.Id);
 	}
@@ -223,7 +223,7 @@ public partial class AdmissionAssessmentPlanningService(
 		var current = await sessionService.GetAsync(id);
 		AdmissionAssessmentAccessService.EnsureConcurrency(current, input.ConcurrencyStamp);
 		if (current.StartsAt <= DateTime.UtcNow) throw AdmissionAssessmentSchedulingService.Invalid("A started session cannot be rescheduled.");
-		var plan = await PrepareAsync(input, id, input.ConcurrencyStamp, true);
+		var plan = await PrepareAsync(input, id, input.ConcurrencyStamp, true, includeBookingPreview: false);
 		if (current.SlotTemplateId is Guid slotTemplateId && input.RoomId is Guid roomId)
 		{
 			var date = DateOnly.FromDateTime(AdmissionAssessmentSchedulingService.SchoolWindow(input.StartsAt.UtcDateTime, input.EndsAt.UtcDateTime).Date);
@@ -259,7 +259,7 @@ public partial class AdmissionAssessmentPlanningService(
 	}
 
 	private async Task<Plan> PrepareAsync(AdmissionAssessmentSessionInput input, Guid? id, string? stamp,
-		bool allowChanges = false, Guid[]? selectedStageIds = null, Guid? slotTemplateId = null)
+		bool allowChanges = false, Guid[]? selectedStageIds = null, Guid? slotTemplateId = null, bool includeBookingPreview = true)
 	{
 		if (input == null || input.Scopes == null || input.Scopes.Any(item => item == null)) throw AdmissionAssessmentSchedulingService.Invalid("Choose valid session scope links.");
 		if ((input.StartsAt.UtcDateTime <= DateTime.UtcNow && !(id.HasValue && !allowChanges && input.SessionType == "individualInterview" && input.EndsAt.UtcDateTime > DateTime.UtcNow)) || input.EndsAt <= input.StartsAt || string.IsNullOrWhiteSpace(input.Name) || input.Name.Trim().Length > 128)
@@ -288,6 +288,10 @@ public partial class AdmissionAssessmentPlanningService(
 		temporary.ConfigurePlanning(input.SessionType, room.Id, Guid.NewGuid(), input.InterviewerId, input.SlotDurationMinutes, input.BreakMinutes,
 			links.Select(item => new AdmissionAssessmentSessionScope(Guid.NewGuid(), CurrentTenant.Id, temporary.Id, item.AdmissionOfferingId, item.WorkflowStageDefinitionId)));
 		if (input.SessionType == "individualInterview" && temporary.GetInterviewSlots().Count < input.Capacity) throw AdmissionAssessmentSchedulingService.Invalid("Capacity exceeds the interview slots available in this time window.");
+		var building = await buildings.GetAsync(room.BuildingId); var floor = await floors.GetAsync(room.FloorId);
+		if (floor.BuildingId != building.Id) throw AdmissionAssessmentSchedulingService.Invalid("The room floor must belong to its Institute Setup building.");
+		// Session-only commands validate the room and scope but do not book or preview applicants.
+		if (!includeBookingPreview) return new Plan(existing, room, offerings, links, [], [], new());
 		var candidates = await CandidatesAsync(links, definitionRows, selectedStageIds);
 		var appointments = await scheduling.GetApplicantAppointmentsAsync(candidates.Select(item => item.ApplicantId).Distinct().ToArray(), input.StartsAt.UtcDateTime, input.EndsAt.UtcDateTime);
 		var occupiedSlots = existing == null ? [] : await attempts.GetListAsync(item => item.SessionId == existing.Id && item.Status != "cancelled" && item.Outcome != "waived" && item.SlotStartsAt.HasValue);
@@ -309,8 +313,6 @@ public partial class AdmissionAssessmentPlanningService(
 			}
 			proposed.Add(candidate);
 		}
-		var building = await buildings.GetAsync(room.BuildingId); var floor = await floors.GetAsync(room.FloorId);
-		if (floor.BuildingId != building.Id) throw AdmissionAssessmentSchedulingService.Invalid("The room floor must belong to its Institute Setup building.");
 		// Selected application versions and appointment eligibility are validated separately during confirmation.
 		// Unselected arrivals or metadata edits must not erase an otherwise valid staff selection.
 		var fingerprint = Hash(JsonSerializer.Serialize(new { input, id, stamp, room.Capacity, room.DisabledSeatNumbersCsv, room.ReservedSeatNumbersCsv, available, Slots = freeSlots.Select(slot => new { slot.StartsAt, slot.EndsAt }) }));

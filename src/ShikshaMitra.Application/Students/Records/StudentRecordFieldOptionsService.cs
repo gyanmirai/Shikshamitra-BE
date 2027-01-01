@@ -30,7 +30,7 @@ public class StudentRecordFieldOptionsService(AdmissionFormDataSourceRegistry re
 			{
 				if (fullForm && source.FormMaskedFieldCodes.Contains(field.Code)) continue;
 				if (!AdmissionFormMasterDataValidator.TrySource(AdmissionAcademicFormOptions.OptionsJson(field.Code, field.FieldType, field.OptionsJson), out var key, out var parentField) || !AdmissionFormDataSourceRegistry.IsAllowed(key)) continue;
-				if (!key.Equals("StudentSiblings", StringComparison.OrdinalIgnoreCase)) permitted ??= await directoryOptions.GetAsync(source.AcademicYearId);
+				if (!key.Equals("StudentSiblings", StringComparison.OrdinalIgnoreCase)) permitted ??= await ReadDirectoryOptionsAsync(source.AcademicYearId);
 				var rows = section.IsRepeatable ? Math.Max(RowCount(source.CurrentValues.GetValueOrDefault(field.Code)), RowCount(source.OriginalValues.GetValueOrDefault(field.Code))) : 1;
 				var all = new List<AdmissionFormOptionDto>();
 				for (var index = 0; index < rows; index++)
@@ -55,6 +55,12 @@ public class StudentRecordFieldOptionsService(AdmissionFormDataSourceRegistry re
 				}
 				source.OptionsByField[field.Code] = all;
 			}
+	}
+	private Task<StudentDirectoryOptionsDto> ReadDirectoryOptionsAsync(Guid academicYearId)
+	{
+		var read = StudentProfileReadContext.Get(CurrentUnitOfWork, CurrentTenant.Id, CurrentUser.Id);
+		return read == null ? directoryOptions.GetAsync(academicYearId) :
+			read.ReadAsync("field-options:directory:" + academicYearId, () => directoryOptions.GetAsync(academicYearId));
 	}
 
 	public async Task<List<AdmissionFormOptionDto>> QueryAsync(StudentRecordRegistrationSourceDto source, AdmissionFormFieldDto field, StudentRecordFieldOptionsInput input)

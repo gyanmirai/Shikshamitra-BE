@@ -67,11 +67,15 @@ public class AdmissionReportAuthority(IPermissionChecker permissions, IUserScope
 		return StudentRecordPayloadService.Hash(JsonSerializer.Serialize(new { scope = node, roles }));
 	}
 
-	private async Task<Access> GetAccessAsync() => new(
-		await permissions.IsGrantedAsync(P.AdmissionInquiries.View),
-		await permissions.IsGrantedAsync(P.AdmissionApplications.View),
-		await permissions.IsGrantedAsync(P.AdmissionDocuments.View),
-		await permissions.IsGrantedAsync(P.StudentOnboarding.View));
+	private async Task<Access> GetAccessAsync()
+	{
+		var grants = await permissions.IsGrantedAsync([P.AdmissionInquiries.View, P.AdmissionApplications.View,
+			P.AdmissionDocuments.View, P.StudentOnboarding.View]);
+		return new(grants.Result[P.AdmissionInquiries.View] == PermissionGrantResult.Granted,
+			grants.Result[P.AdmissionApplications.View] == PermissionGrantResult.Granted,
+			grants.Result[P.AdmissionDocuments.View] == PermissionGrantResult.Granted,
+			grants.Result[P.StudentOnboarding.View] == PermissionGrantResult.Granted);
+	}
 
 	private static bool CanRead(string type, string? section, Access access) => type switch
 	{

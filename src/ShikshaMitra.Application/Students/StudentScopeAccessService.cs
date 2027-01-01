@@ -128,6 +128,18 @@ public class StudentScopeAccessService(
 	public async Task EnsureCanAccessStudentAsync(Student student, string operation)
 	{
 		var scope = await userScopeAccessService.GetCurrentUserScopeAsync();
+		EnsureStudentScope(student, scope, operation);
+	}
+
+	internal async Task EnsureCanAccessLoadedStudentsAsync(IEnumerable<Student> students, string operation)
+	{
+		var scope = await userScopeAccessService.GetCurrentUserScopeAsync();
+		foreach (var student in students)
+			EnsureStudentScope(student, scope, operation);
+	}
+
+	private void EnsureStudentScope(Student student, UserScopeContext scope, string operation)
+	{
 		if (student.TenantId != CurrentTenant.Id || !StudentRecordScope.HasAccess(student, scope))
 		{
 			Logger.LogInformation("UserScope denied Student access. UserId: {UserId}, TenantId: {TenantId}, StudentId: {StudentId}, Operation: {Operation}",

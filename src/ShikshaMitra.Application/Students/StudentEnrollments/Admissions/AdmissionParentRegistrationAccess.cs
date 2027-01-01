@@ -28,9 +28,22 @@ public class AdmissionParentRegistrationAccess(IRepository<AdmissionParentRegist
 	internal async Task<AdmissionParentRegistration> ResolveAsync(string token)
 	{
 		if (token?.Length != 64 || !token.All(Uri.IsHexDigit)) throw AdmissionParentRegistrationData.Unavailable();
-		AdmissionParentRegistration? grant;
 		var hash = AdmissionParentRegistration.Hash(token);
-		using (filters.Disable<IMultiTenant>()) grant = await grants.FindAsync(row => row.TokenHash == hash);
+		// Discover only the tenant and record identity before entering tenant scope.
+		// The registration contains tenant-encrypted proposal values, which must not be
+		// materialized while the anonymous request is still in the host tenant.
+		Guid grantId;
+		Guid? tenantId;
+		using (filters.Disable<IMultiTenant>())
+		{
+			var locator = await AsyncExecuter.SingleOrDefaultAsync((await grants.GetQueryableAsync())
+				.Where(row => row.TokenHash == hash).Select(row => new { row.Id, row.TenantId }));
+			if (locator == null) throw AdmissionParentRegistrationData.Unavailable();
+			grantId = locator.Id;
+			tenantId = locator.TenantId;
+		}
+		using var tenant = CurrentTenant.Change(tenantId);
+		var grant = await grants.FindAsync(row => row.Id == grantId && row.TenantId == tenantId && row.TokenHash == hash);
 		if (grant == null || !grant.CanRead(Clock.Now)) throw AdmissionParentRegistrationData.Unavailable();
 		return grant;
 	}

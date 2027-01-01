@@ -78,8 +78,9 @@ public class StudentRecordChangeApplication(IRepository<StudentRecordChange, Gui
 				return;
 			}
 			var portalPhoto = item.Section == "photo" && item.GetProperty<string>("Origin") == MobileStudentPhotoAppService.PortalOrigin;
-			if (portalPhoto)
-				await LazyServiceProvider.LazyGetRequiredService<StudentPortalPhotoAuthority>().EnsureAsync(item.StudentId, true, item.RequestedBy);
+			var portalStudent = portalPhoto
+				? await LazyServiceProvider.LazyGetRequiredService<StudentPortalPhotoAuthority>().EnsureAsync(item.StudentId, true, item.RequestedBy)
+				: null;
 			if (!portalPhoto || item.RequiredApprovals > 0)
 			{
 				var allowed = await access.EnsureWritableAsync(item.StudentId, item.Section == "placement");
@@ -89,7 +90,9 @@ public class StudentRecordChangeApplication(IRepository<StudentRecordChange, Gui
 					: ShikshaMitraSubmodulePermissions.Students.Records_Changes.Create;
 				if (!await permissions.IsGrantedAsync(permission)) throw new AbpAuthorizationException();
 			}
-			var before = await payloads.CaptureAsync(item.StudentId, item.Section, item.Section == "custom-details" ? item.BeforeJson : null);
+			var before = portalStudent == null
+				? await payloads.CaptureAsync(item.StudentId, item.Section, item.Section == "custom-details" ? item.BeforeJson : null)
+				: StudentRecordPayloadService.CapturePhoto(portalStudent);
 			if (StudentRecordPayloadService.Hash(before) != StudentRecordPayloadService.Hash(item.BeforeJson))
 				throw new BusinessException("Students:Records:StaleSnapshot");
 			if (rollNumberChange)

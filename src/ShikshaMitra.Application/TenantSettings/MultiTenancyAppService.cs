@@ -27,11 +27,13 @@ public class MultiTenancyAppService : TenantAppService
 	private readonly Lazy<IPermissionChecker> _permissionChecker;
 	private readonly ICurrentPrincipalAccessor _currentPrincipalAccessor;
 	private readonly ITenantRepository _tenants;
+	private readonly Lazy<ITenantLookupRepository> _lookup;
 	private readonly Lazy<IRepository<AcademicYear, Guid>> _years;
 	private readonly Lazy<HrStarterPolicyInitializer> _hrStarter;
 
 	public MultiTenancyAppService(
 		ITenantRepository tenantRepository,
+		Lazy<ITenantLookupRepository> lookup,
 		ITenantManager tenantManager,
 		IDataSeeder dataSeeder,
 		IDistributedEventBus distributedEventBus,
@@ -46,6 +48,7 @@ public class MultiTenancyAppService : TenantAppService
 		_permissionChecker = permissionChecker;
 		_currentPrincipalAccessor = currentPrincipalAccessor;
 		_tenants = tenantRepository;
+		_lookup = lookup;
 		_years = years;
 		_hrStarter = hrStarter;
 	}
@@ -61,7 +64,7 @@ public class MultiTenancyAppService : TenantAppService
 		}
 
 		CheckAuthenticatedTenantUser();
-		var currentTenant = await base.GetAsync(tenantId.Value);
+		var currentTenant = await ReadCurrentSchoolAsync(tenantId.Value);
 		return new PagedResultDto<TenantDto>(1, new[] { currentTenant });
 	}
 
@@ -110,13 +113,20 @@ public class MultiTenancyAppService : TenantAppService
 		if (tenantId == id)
 		{
 			CheckAuthenticatedTenantUser();
-		}
-		else
-		{
-			await CheckTenantViewPermissionAsync();
+			return await ReadCurrentSchoolAsync(id);
 		}
 
+		await CheckTenantViewPermissionAsync();
 		return await base.GetAsync(id);
+	}
+
+	private async Task<TenantDto> ReadCurrentSchoolAsync(Guid id)
+	{
+		using (CurrentTenant.Change(null))
+		{
+			var school = await _lookup.Value.GetAsync(id, includeDetails: false);
+			return ObjectMapper.Map<Tenant, TenantDto>(school);
+		}
 	}
 
 	public override async Task DeleteAsync(Guid id)

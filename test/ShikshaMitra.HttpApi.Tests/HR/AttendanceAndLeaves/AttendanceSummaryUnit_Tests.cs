@@ -68,12 +68,15 @@ public class AttendanceSummaryUnit_Tests(EarlyRegisterFactory factory)
 	public void First_model_choice_survives_completion_of_the_other_model()
 	{
 		var early = new AttendanceRegisterModelChoice();
+		Assert.False(early.SummarySelected);
 		Assert.True(early.UseSummary());
 		early.RegularModelReady();
+		Assert.True(early.SummarySelected);
 		Assert.True(early.UseSummary());
 
 		var late = new AttendanceRegisterModelChoice();
 		late.RegularModelReady();
+		Assert.False(late.SummarySelected);
 		Assert.False(late.UseSummary());
 		Assert.False(late.UseSummary());
 	}
@@ -81,7 +84,7 @@ public class AttendanceSummaryUnit_Tests(EarlyRegisterFactory factory)
 	[Theory]
 	[InlineData(false)]
 	[InlineData(true)]
-	public async Task Only_grouped_summary_uses_the_smaller_model_for_attendance_reads(bool includeDays)
+	public async Task Whole_roster_reads_use_the_smaller_model_only_for_summaries(bool includeDays)
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 		using var scope = Factory.Services.CreateScope();

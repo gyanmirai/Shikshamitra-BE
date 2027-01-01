@@ -1,6 +1,9 @@
 ﻿using System;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using OpenIddict.Server;
+using OpenIddict.Validation;
 using Serilog;
 using ShikshaMitra.HostTenants;
 using Volo.Abp.Identity;
@@ -24,6 +27,14 @@ public static class AccessServiceWarmup
 			_ = provider.GetRequiredService<IIdentityLinkUserRepository>();
 			_ = provider.GetRequiredService<IPermissionGrantRepository>();
 			_ = provider.GetRequiredService<ISettingManagementStore>();
+
+			// All three school entry requests use the local OpenIddict server and bearer
+			// validation stack. Build their option graphs once before the first concurrent
+			// calls. The dispatchers remain scoped and never process a token here.
+			_ = provider.GetRequiredService<IOptionsMonitor<OpenIddictServerOptions>>().CurrentValue;
+			_ = provider.GetRequiredService<IOptionsMonitor<OpenIddictValidationOptions>>().CurrentValue;
+			_ = provider.GetRequiredService<IOpenIddictServerDispatcher>();
+			_ = provider.GetRequiredService<IOpenIddictValidationDispatcher>();
 		}
 		catch (Exception exception)
 		{

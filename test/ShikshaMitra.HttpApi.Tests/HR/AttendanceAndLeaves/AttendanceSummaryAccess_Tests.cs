@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Linq;
 using System.Net;
 using System.Net.Http.Json;
@@ -7,11 +8,13 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
+using ShikshaMitra.HR.Reports;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Data;
 using ShikshaMitra.Infrastructure.Traits;
@@ -95,15 +98,34 @@ public class AttendanceSummaryAccess_Tests(EarlyRegisterFactory factory)
 		}
 
 		// A grouped export uses identical filters outside the summary unit and must retain full scope.
+		GroupedAttendanceRegisterResponse expansion;
 		using (services.GetRequiredService<ICurrentPrincipalAccessor>().Change(new ClaimsPrincipal(new ClaimsIdentity(
 			[new(AbpClaimTypes.UserId, user.Id.ToString()), new(AbpClaimTypes.TenantId, School.ToString())], "Test"))))
 		using (var hierarchy = new SelectCommandCapture("ReportingManagerId", connection: connection))
 		{
-			var control = await services.GetRequiredService<AttendanceRegisterReader>().GetGroupedCoreAsync(
-				new GetGroupedAttendanceRegisterInput { StartDate = Day, EndDate = Day, IncludeDays = false, MaxResultCount = 5 },
-				includeTiming: false);
+			var timing = new Lazy<AttendanceRegisterTimingReader>(() => services.GetRequiredService<AttendanceRegisterTimingReader>());
+			var reader = ActivatorUtilities.CreateInstance<AttendanceRegisterReader>(services, timing);
+			var control = await reader.GetGroupedAsync(
+				new GetGroupedAttendanceRegisterInput { StartDate = Day, EndDate = Day, IncludeDays = false, MaxResultCount = 5 });
 			Assert.NotEmpty(hierarchy.Commands);
 			Assert.Equal(JsonSerializer.Serialize(control, JsonOptions), JsonSerializer.Serialize(actual, JsonOptions));
+			Assert.False(timing.IsValueCreated);
+			expansion = await reader.GetGroupedAsync(new GetGroupedAttendanceRegisterInput
+				{ StartDate = Day, EndDate = Day, IncludeDays = true, EmployeeId = control.Items[0].EmployeeId, MaxResultCount = 5 });
+			Assert.True(timing.IsValueCreated);
+			Assert.Single(Assert.Single(expansion.Items).Days);
+		}
+
+		var employeeUrl = $"{Url}&includeDays=true&employeeId={actual.Items[0].EmployeeId}";
+		var models = new ConcurrentQueue<IModel>();
+		using (var reads = new SelectCommandCapture("AppEmployeeAttendances", connection: connection) { OnModel = models.Enqueue })
+		using (var hierarchy = new SelectCommandCapture("ReportingManagerId", connection: connection))
+		{
+			var detail = await client.GetFromJsonAsync<GroupedAttendanceRegisterResponse>(employeeUrl, JsonOptions);
+			Assert.Equal(JsonSerializer.Serialize(expansion, JsonOptions), JsonSerializer.Serialize(detail, JsonOptions));
+			Assert.NotEmpty(hierarchy.Commands);
+			Assert.NotEmpty(models);
+			Assert.All(models, model => Assert.Null(model.FindEntityType(typeof(HrReportRun))));
 		}
 
 		using (var hierarchy = new SelectCommandCapture("ReportingManagerId", connection: connection))
@@ -116,6 +138,8 @@ public class AttendanceSummaryAccess_Tests(EarlyRegisterFactory factory)
 		blocked.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, "no-view");
 		using var forbidden = await blocked.GetAsync(summary);
 		Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+		using var forbiddenDetail = await blocked.GetAsync(employeeUrl);
+		Assert.Equal(HttpStatusCode.Forbidden, forbiddenDetail.StatusCode);
 
 		// Keep the original role claim while removing the database membership or deactivating the direct grant.
 		if (viaRole) user.Roles.Clear();
@@ -127,6 +151,9 @@ public class AttendanceSummaryAccess_Tests(EarlyRegisterFactory factory)
 		Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
 		Assert.Contains(HRErrorCodes.TakeAttendanceMediumStageOutOfScope, await denied.Content.ReadAsStringAsync());
 		Assert.NotEmpty(fallback.Commands);
+		using var deniedDetail = await client.GetAsync($"{employeeUrl}&educationMediumStageIds[0]={Guid.NewGuid()}");
+		Assert.Equal(HttpStatusCode.Forbidden, deniedDetail.StatusCode);
+		Assert.Contains(HRErrorCodes.TakeAttendanceMediumStageOutOfScope, await deniedDetail.Content.ReadAsStringAsync());
 	}
 
 	[Fact]

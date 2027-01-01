@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
@@ -18,7 +17,7 @@ using Volo.Abp.Uow;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
-public class EfCoreAttendanceSummaryCalendarReader(
+public partial class EfCoreAttendanceSummaryCalendarReader(
 	IDbContextProvider<ShikshaMitraDbContext> contexts,
 	ICancellationTokenProvider cancellation) : IAttendanceSummaryCalendarReader, ITransientDependency, IUnitOfWorkEnabled
 {
@@ -33,8 +32,7 @@ public class EfCoreAttendanceSummaryCalendarReader(
 
 		var calendars = new Dictionary<Guid, bool> { [policy.Calendar] = policy.Linked };
 		var modes = new HashSet<AttendanceCaptureMode> { policy.CaptureMode };
-		if (policy.Assigned && !await AddAssignedCalendarsAsync(db, assignments.Where(x => x.AcademicYearId == policy.Year),
-			policy.Year, first, through, calendars, modes)) return null;
+		if (policy.Assigned && !await AddAssignedCalendarsAsync(db, assignments, policy.Year, first, through, calendars, modes)) return null;
 
 		// If every possible winner names the same holidays and payroll has no overrides,
 		// weekly schedules cannot add or remove a holiday. Capture may still vary by day.
@@ -47,8 +45,11 @@ public class EfCoreAttendanceSummaryCalendarReader(
 	{
 		var first = start.ToDateTime(TimeOnly.MinValue);
 		var through = PayrollRunRules.GetPayrollPolicyResolutionDate(end.Year, end.Month);
-		await AttendanceSummaryRead.PrepareAsync(Defaults(db, Assignments(db, first, through), first, through), token);
+		var assignments = Assignments(db, first, through);
+		await AttendanceSummaryRead.PrepareAsync(Defaults(db, assignments, first, through), token);
 		await AttendanceSummaryRead.PrepareAsync(Holidays(db, year, calendars, [], start, end), token);
+		await AttendanceSummaryRead.PrepareAsync(Holidays(db, year, calendars, calendars, start, end), token);
+		await AttendanceSummaryRead.PrepareAsync(AssignedCalendars(db, assignments, year, first, through), token);
 	}
 
 	private static IQueryable<HrPolicyAssignment> Assignments(ShikshaMitraDbContext db, DateTime first, DateTime through) =>
@@ -82,72 +83,6 @@ public class EfCoreAttendanceSummaryCalendarReader(
 					payroll.WorkCalendarPolicyId == attendance.WorkCalendarPolicyId && payroll.HolidayOverridesJson == null,
 				calendar != null && calendar.HolidaySyncMode == WorkCalendarHolidaySyncMode.LinkedWithOverrides);
 		return defaults.Take(2);
-	}
-
-	private async Task<bool> AddAssignedCalendarsAsync(ShikshaMitraDbContext db, IQueryable<HrPolicyAssignment> assignments,
-		Guid year, DateTime first, DateTime through, Dictionary<Guid, bool> calendars, HashSet<AttendanceCaptureMode> modes)
-	{
-		// Include partial assignments through payroll month end. Keep missing references
-		// visible and check the same leave eligibility as HrPolicyResolver without loading rules.
-		var pairs = assignments.Select(a => new
-		{
-			a.AttendancePolicyId, a.PayrollPolicyId, a.LeavePolicyId,
-			WholePeriod = a.EffectiveFrom <= first && (a.EffectiveTo == null || a.EffectiveTo >= through)
-		}).Distinct();
-		var policies =
-			from pair in pairs
-			join attendance in db.Set<AttendancePolicy>() on pair.AttendancePolicyId equals attendance.Id into attendanceRows
-			from attendance in attendanceRows.DefaultIfEmpty()
-			join payroll in db.Set<PayrollPolicy>().AsNoTracking() on pair.PayrollPolicyId equals payroll.Id into payrollRows
-			from payroll in payrollRows.DefaultIfEmpty()
-			join calendar in db.Set<WorkCalendarPolicy>() on attendance.WorkCalendarPolicyId equals calendar.Id into calendarRows
-			from calendar in calendarRows.DefaultIfEmpty()
-			select new
-			{
-				Valid = (pair.LeavePolicyId == null || db.Set<LeavePolicy>().Any(leave =>
-					leave.Id == pair.LeavePolicyId && leave.AcademicYearId == year && leave.IsActive && leave.Status == HrPolicyStatus.Active)) &&
-					attendance != null && attendance.AcademicYearId == year &&
-					attendance.Status == HrPolicyStatus.Active &&
-					calendar != null && calendar.AcademicYearId == year && calendar.Status == HrPolicyStatus.Active &&
-					payroll != null && payroll.AcademicYearId == year && payroll.Status == HrPolicyStatus.Active,
-				pair.WholePeriod,
-				Linked = calendar != null && calendar.HolidaySyncMode == WorkCalendarHolidaySyncMode.LinkedWithOverrides,
-				Calendar = (Guid?)attendance.WorkCalendarPolicyId,
-				Mode = (AttendanceCaptureMode?)attendance.CaptureMode,
-				Payroll = payroll
-			};
-		var additionalChecks = false;
-		try
-		{
-			foreach (var item in await policies.ToListAsync(cancellation.Token))
-			{
-				if (!item.Valid || item.Calendar is not { } calendar || item.Mode is not { } mode) return false;
-				if (item.Payroll.GetHolidayOverrides().Any(x => x == null || x.Date.Date >= first && x.Date.Date <= through)) return false;
-				modes.Add(mode);
-				calendars[calendar] = item.Linked;
-				calendars.TryAdd(item.Payroll.WorkCalendarPolicyId, false);
-				additionalChecks |= !item.WholePeriod || calendar != item.Payroll.WorkCalendarPolicyId;
-			}
-
-			// Keep the original single lookup for full-period, uniform assignments.
-			if (!additionalChecks && modes.Count == 1) return true;
-
-			var references = calendars.Keys.ToArray();
-			var rows = await db.Set<WorkCalendarPolicy>().AsNoTracking().Where(x => x.AcademicYearId == year &&
-				x.Status == HrPolicyStatus.Active && Enumerable.Contains(references, x.Id)).ToListAsync(cancellation.Token);
-			if (rows.Count != references.Length) return false;
-			foreach (var row in rows)
-			{
-				_ = row.GetCustomWeeklyOffs();
-				calendars[row.Id] = row.HolidaySyncMode == WorkCalendarHolidaySyncMode.LinkedWithOverrides;
-			}
-		}
-		catch (JsonException)
-		{
-			// Let the individual resolver decide whether the unreadable policy applies.
-			return false;
-		}
-		return true;
 	}
 
 	private sealed class HolidayRow

@@ -61,9 +61,20 @@ Missing or duplicate defaults use the normal resolver to preserve validation err
 
 For grouped attendance with `includeDays=false`, the first eligible request uses the regular EF model if it is ready or selects the smaller summary model for the lifetime of the host.
 Only the model choice is shared.
-The summary model prepares its mappings independently after startup and runs in a read-only unit of work with the same school and soft-delete filters.
+On multicore hosts [startup preparation](../../../src/ShikshaMitra.HttpApi.Host/Diagnostics/HrReadActivationWarmup.cs) builds the register model alongside the regular model, independently of the salary editor.
+Single-core hosts keep the sequential model preparation after the listener starts.
+Activation prepares the school access and register services before the larger editor dependency graphs.
+After the listener starts on multicore hosts, MVC prepares the session, year list, scope hierarchy and grouped register action descriptors and binders without invoking them.
+The summary runs in a read-only unit of work with the same school and soft-delete filters.
 Each request checks current access and resolves the authorized roster before computing totals or paging.
-Requests for individual days and calls inside a transaction retain the regular context.
+After the summary model is selected, expanding a single employee reuses its read-only mappings for attendance, approved leave and dated shifts.
+The expansion still resolves the full user scope and reads the current school time zone.
+Whole-roster detail, detail before model selection, ungrouped requests and calls inside a transaction retain the regular context.
+The [register reader](../../../src/ShikshaMitra.Application/HR/AttendanceAndLeaves/AttendanceRegister/AttendanceRegisterReader.Grouped.cs) resolves the timing service only for detailed rows.
+Shared summaries avoid constructing the dated capture resolver unless an incomplete present mark needs an individual decision.
+Stage labels alone do not activate the fallback holiday reader or its employee repository.
+The [calendar plans](../../../src/ShikshaMitra.EntityFrameworkCore/HR/AttendanceAndLeaves/EfCoreAttendanceSummaryCalendarReader.cs) include assigned policies and linked or snapshot holidays.
+Plan preparation translates queries with placeholders and never reads school data.
 
 The summary checks for one covering school year through payroll month end and unambiguous active defaults for attendance, payroll and leave.
 Attendance and payroll must share an active default calendar without payroll overrides.

@@ -20,6 +20,13 @@ public class ReportCardPilotController(IExamResultAppService results) : ShikshaM
     [HttpPost("preview")]
     public Task<ReportCardPilotDto> PreviewAsync([FromBody] ReportCardPilotInput input) => results.PreviewReportCardAsync(input);
 
+    [HttpGet("demo/pdf")]
+    public async Task<IActionResult> DemoPdfAsync() =>
+        File(await results.DownloadReportCardPdfAsync(null), "application/pdf", "report-card-demo.pdf");
+
+    [HttpPost("pdf")]
+    public async Task<IActionResult> PdfAsync([FromBody] ReportCardPilotInput input) =>
+        File(await results.DownloadReportCardPdfAsync(input), "application/pdf", "report-card.pdf");
     [HttpPost("publish"), Authorize(Permission.Publish)]
     public Task<ReportCardPilotDto> PublishAsync([FromBody] PublishReportCardPilotInput input) => results.PublishReportCardAsync(input);
 }

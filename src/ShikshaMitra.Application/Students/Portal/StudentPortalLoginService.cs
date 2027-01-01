@@ -12,7 +12,8 @@ namespace ShikshaMitra.Students.Portal;
 
 /// <summary>Portal-only login eligibility; does not change staff authentication rules.</summary>
 [RemoteService(false)]
-public class StudentPortalLoginService(IAuthenticationReader<IdentityUser> identities, StudentAppAccessEnforcement appAccess)
+public class StudentPortalLoginService(IAuthenticationReader<IdentityUser> identities, StudentAppAccessEnforcement appAccess,
+	IAuthenticationReader<StudentCredentialEmailRequest> credentialEmails, IAuthenticationReader<StudentPortalAccountLink> links)
 	: ApplicationService, ITransientDependency
 {
 	public Task<bool> IsPortalUserAsync(IdentityUser user) => appAccess.IsPortalUserAsync(user);
@@ -32,4 +33,26 @@ public class StudentPortalLoginService(IAuthenticationReader<IdentityUser> ident
 	}
 
 	public Task<bool> CanAccessAsync(IdentityUser user) => appAccess.HasAvailableAssociationAsync(user);
+
+	public async Task<bool> CanUseDeliveredTemporaryPasswordAsync(IdentityUser user)
+	{
+		var tenantId = CurrentTenant.Id;
+		if (!tenantId.HasValue || user.TenantId != tenantId || !user.IsActive ||
+			!user.ShouldChangePasswordOnNextLogin || string.IsNullOrWhiteSpace(user.Email) ||
+			!await IsPortalUserAsync(user) || !await CanAccessAsync(user)) return false;
+
+		var email = user.Email.Trim().ToUpperInvariant();
+		var linkQuery = await links.GetQueryableAsync();
+		var deliveries = await AsyncExecuter.ToListAsync(
+			from delivery in await credentialEmails.GetQueryableAsync()
+			join link in linkQuery on delivery.LinkId equals link.Id
+			where delivery.TenantId == tenantId && link.TenantId == tenantId &&
+				delivery.UserId == user.Id && link.UserId == user.Id &&
+				delivery.StudentId == link.StudentId && delivery.AccountType == link.AccountType &&
+				delivery.Status == "Sent" && delivery.SentAt.HasValue && delivery.Email.ToUpper() == email
+			select delivery);
+
+		// A later password replacement must not inherit an earlier credential delivery.
+		return deliveries.Any(delivery => delivery.MatchesDeliveredTemporaryPassword(user.LastPasswordChangeTime));
+	}
 }

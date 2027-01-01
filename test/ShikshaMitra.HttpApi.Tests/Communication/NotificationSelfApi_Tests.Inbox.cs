@@ -568,11 +568,16 @@ public partial class NotificationSelfApi_Tests
 	[InlineData("student", "self", "StudentAccount")]
 	public async Task Revoking_a_verified_association_hides_child_content_and_preferences_and_blocks_mutations(string type, string relationship, string kind)
 	{
-		var owner = await CreatePersonalUserAsync(); var studentId = await SeedLinkedStudentAsync(owner, type, relationship);
+		var owner = await CreatePersonalUserAsync(verified: true); var studentId = await SeedLinkedStudentAsync(owner, type, relationship);
 		var itemId = await SeedInboxAsync(owner, kind, studentId);
 		using var client = CreateClientAs(owner);
 		var before = await client.GetFromJsonAsync<JsonElement>($"{Route}/inbox");
 		before.GetProperty("items").GetArrayLength().ShouldBe(1);
+		var academicNotice = before.GetProperty("items").EnumerateArray().Single();
+		academicNotice.GetProperty("sourceType").GetString().ShouldBe("Academic.Homework");
+		academicNotice.GetProperty("sourceId").GetGuid().ShouldNotBe(Guid.Empty);
+		academicNotice.GetProperty("studentId").GetGuid().ShouldBe(studentId);
+		academicNotice.GetProperty("eventKey").GetString().ShouldBe("Academic.Homework.Published");
 		using var preference = await client.PutAsJsonAsync($"{Route}/preferences", PreferenceInput(studentId: studentId));
 		preference.StatusCode.ShouldBe(HttpStatusCode.OK, await preference.Content.ReadAsStringAsync());
 		await RevokeLinkAsync(owner, studentId);
@@ -586,24 +591,80 @@ public partial class NotificationSelfApi_Tests
 		denied.StatusCode.ShouldBe(HttpStatusCode.Forbidden, await denied.Content.ReadAsStringAsync());
 	}
 
+	[Theory]
+	[InlineData("Academic.Homework", "Academic.Homework.FeedbackReleased")]
+	[InlineData("Academic.Assignment", "Academic.Assignment.Due")]
+	[InlineData("Academic.Exam", "Academic.Exam.TimetablePublished")]
+	[InlineData("Academic.Result", "Academic.Result.Published")]
+	[InlineData("Academic.Timetable", "Academic.Timetable.Changed")]
+	[InlineData("Academic.Calendar", "Academic.Calendar.EventReminder")]
+	public async Task Family_academic_inbox_and_read_receipt_return_the_linked_record_only_to_its_owner(string sourceType,
+		string eventKey)
+	{
+		var owner = await CreatePersonalUserAsync(verified: true);
+		var outsider = await CreatePersonalUserAsync(verified: true);
+		var student = await SeedLinkedStudentAsync(owner, "guardian", "mother");
+		var sourceId = Guid.NewGuid();
+		var itemId = await SeedInboxAsync(owner, "Guardian", student, sourceTypeOverride: sourceType,
+			eventKeyOverride: eventKey, recordId: sourceId);
+		using var client = CreateClientAs(owner);
+		using var other = CreateClientAs(outsider);
+		// The receipt endpoint is POST; the inbox item must have the same metadata before and after it.
+		var page = await client.GetFromJsonAsync<JsonElement>($"{Route}/inbox");
+		var item = page.GetProperty("items").EnumerateArray().Single(row => row.GetProperty("id").GetGuid() == itemId);
+		item.GetProperty("sourceId").GetGuid().ShouldBe(sourceId);
+		item.GetProperty("sourceType").GetString().ShouldBe(sourceType);
+		item.GetProperty("studentId").GetGuid().ShouldBe(student);
+		item.GetProperty("eventKey").GetString().ShouldBe(eventKey);
+		using var read = await client.PostAsync($"{Route}/inbox/{itemId}/read", null);
+		read.EnsureSuccessStatusCode();
+		var receipt = (await read.Content.ReadFromJsonAsync<NotificationInboxItemDto>())!;
+		receipt.SourceId.ShouldBe(sourceId);
+		receipt.SourceType.ShouldBe(sourceType);
+		receipt.StudentId.ShouldBe(student);
+		receipt.ReadAt.ShouldNotBeNull();
+		var outside = await other.GetFromJsonAsync<JsonElement>($"{Route}/inbox");
+		outside.GetProperty("items").EnumerateArray().ShouldNotContain(row => row.GetProperty("id").GetGuid() == itemId);
+		using var forbidden = await other.PostAsync($"{Route}/inbox/{itemId}/read", null);
+		forbidden.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+	}
+
+	[Theory]
+	[InlineData("Requester", true)]
+	[InlineData("Guardian", false)]
+	public async Task Non_family_recipient_does_not_receive_academic_navigation_ids(string recipientKind, bool verified)
+	{
+		var owner = await CreatePersonalUserAsync(verified: verified);
+		var student = recipientKind == "Guardian"
+			? await SeedLinkedStudentAsync(owner, "guardian", "mother") : Guid.NewGuid();
+		var itemId = await SeedInboxAsync(owner, recipientKind, student);
+		using var client = CreateClientAs(owner);
+		var page = await client.GetFromJsonAsync<JsonElement>($"{Route}/inbox");
+		var item = page.GetProperty("items").EnumerateArray().Single(row => row.GetProperty("id").GetGuid() == itemId);
+		item.GetProperty("sourceType").ValueKind.ShouldBe(JsonValueKind.Null);
+		item.GetProperty("sourceId").ValueKind.ShouldBe(JsonValueKind.Null);
+		item.GetProperty("studentId").ValueKind.ShouldBe(JsonValueKind.Null);
+	}
+
 	private async Task<Guid> SeedInboxAsync(Guid owner, string kind = "Requester", Guid? studentId = null,
-		bool requiresAcknowledgement = false, FinanceAuditNotificationEvent? audit = null)
+		bool requiresAcknowledgement = false, FinanceAuditNotificationEvent? audit = null, string? sourceTypeOverride = null,
+		string? eventKeyOverride = null, Guid? recordId = null)
 	{
 		using var scope = Factory.Services.CreateScope(); var services = scope.ServiceProvider;
 		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
 		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
 		using var uow = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
 		var db = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
-		var eventKey = audit?.Key ?? (studentId.HasValue ? "Academic.Homework.Published" : "Academic.Report.ExportReady");
+		var eventKey = audit?.Key ?? eventKeyOverride ?? (studentId.HasValue ? "Academic.Homework.Published" : "Academic.Report.ExportReady");
 		var sourceType = audit != null ? FinanceAuditNotificationEvents.Source :
-			studentId.HasValue ? "Academic.Homework" : "Academic.Report";
+			sourceTypeOverride ?? (studentId.HasValue ? "Academic.Homework" : "Academic.Report");
 		var rule = await db.Set<NotificationRule>().SingleOrDefaultAsync(x => x.TenantId == tenantId && x.EventKey == eventKey && x.ScopeKey == "school");
 		if (rule == null) { rule = new(Guid.NewGuid(), tenantId, eventKey, NotificationRuleScope.Create()); db.Add(rule); }
 		var header = new CommunicationTemplate(Guid.NewGuid(), tenantId) { TemplateName = "Personal inbox fixture" };
 		var revision = new CommunicationTemplateRevision(Guid.NewGuid(), tenantId, header.Id, 1, eventKey, kind,
 			CommunicationChannelType.InApp, "en", "Private update", "Owned content", 1);
 		revision.Publish(owner, DateTimeOffset.UtcNow);
-		var sourceId = Guid.NewGuid(); var logical = Guid.NewGuid().ToString("N");
+		var sourceId = recordId ?? Guid.NewGuid(); var logical = Guid.NewGuid().ToString("N");
 		if (audit != null)
 			db.Add(new FinanceAuditEvent(sourceId, tenantId, Factory.SeededAcademicYearId, "finance", audit.EntityType,
 				Guid.NewGuid(), audit.Category, audit.Action, studentId, null, null, null, owner, null, null,

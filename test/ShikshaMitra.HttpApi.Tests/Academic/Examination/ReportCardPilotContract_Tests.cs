@@ -13,6 +13,19 @@ namespace ShikshaMitra.Academic.Examination;
 public class ReportCardPilotContract_Tests
 {
     [Fact]
+    public void Pdf_exports_use_the_existing_result_view_permission_and_disable_caching()
+    {
+        var studentPdf = typeof(ExamResultController).GetMethod(nameof(ExamResultController.DownloadStudentResultPdfAsync))!;
+        studentPdf.GetCustomAttribute<HttpGetAttribute>()!.Template.ShouldBe("student-details/pdf");
+        studentPdf.GetCustomAttribute<AuthorizeAttribute>()!.Policy.ShouldBe(Permission.View);
+        studentPdf.GetCustomAttribute<ResponseCacheAttribute>()!.NoStore.ShouldBeTrue();
+
+        var cardPdf = typeof(ReportCardPilotController).GetMethod(nameof(ReportCardPilotController.PdfAsync))!;
+        cardPdf.GetCustomAttribute<HttpPostAttribute>()!.Template.ShouldBe("pdf");
+        typeof(ExamResultAppService).GetMethod(nameof(ExamResultAppService.DownloadReportCardPdfAsync))!
+            .GetCustomAttribute<AuthorizeAttribute>()!.Policy.ShouldBe(Permission.View);
+    }
+    [Fact]
     public void Report_card_routes_require_view_and_publication_requires_the_exact_action_grant()
     {
         var controller = typeof(ReportCardPilotController);

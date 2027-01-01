@@ -3,8 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
-using QuestPDF.Fluent;
-using QuestPDF.Infrastructure;
 using ShikshaMitra.Academic.Examination.Exams;
 using ShikshaMitra.Academic.Examination.Results;
 using ShikshaMitra.Academic.Examination.Results.Dtos;
@@ -192,44 +190,15 @@ public class MobileResultAppService(MobileAcademicContextAppService context, Mob
 		var p = await context.ResolveAsync(input);
 		var publication = await FindPublishedCardAsync(id, p);
 		if (publication != null)
-		{
-			var card = ReportCardPilotBuilder.Read(publication.Json);
-			return new(ReportCardPilotPdfRenderer.Render(card, publication.PublishedAt),
-				$"report-card-{publication.ExamId:N}.pdf", "application/pdf");
-		}
+			return new(ReportCardPilotPdfRenderer.Render(ReportCardPilotBuilder.Read(publication.Json),
+				publication.PublishedAt, p.Year.Name), $"report-card-{publication.ExamId:N}.pdf", "application/pdf");
 
 		var result = await GetLegacyResultAsync(id, input, p);
 		if (result.Status != "published") throw MobileAcademicContextAppService.Invalid("The report card is not published.");
-		var bytes = Document.Create(document => document.Page(page =>
-		{
-			page.Margin(36);
-			page.DefaultTextStyle(x => x.FontSize(11));
-			page.Header().Text(CurrentTenant.Name ?? "School").FontSize(18).Bold();
-			page.Content().Column(column =>
-			{
-				column.Spacing(12);
-				column.Item().Text($"{result.ExamTitle} | {result.AcademicYear}").Bold();
-				column.Item().Text($"{MobileAcademicContextAppService.Name(p.Student)} | {p.StandardName} - {p.DivisionName}");
-				column.Item().Table(table =>
-				{
-					table.ColumnsDefinition(c => { c.RelativeColumn(3); c.RelativeColumn(); c.RelativeColumn(); c.RelativeColumn(); });
-					table.Header(h => { foreach (var title in new[] { "Subject", "Marks", "Maximum", "Status" }) h.Cell().Padding(5).Text(title).Bold(); });
-					foreach (var subject in result.Subjects)
-					{
-						table.Cell().Padding(5).Text(subject.SubjectName);
-						table.Cell().Padding(5).Text(subject.ObtainedMarks?.ToString("0.##") ?? "Unavailable");
-						table.Cell().Padding(5).Text(subject.TotalMarks?.ToString("0.##") ?? "Unavailable");
-						table.Cell().Padding(5).Text(subject.Status ?? "Unavailable");
-					}
-				});
-				column.Item().Text($"Total: {result.OverallObtained:0.##}/{result.OverallTotal:0.##} | {result.Percentage:0.##}% | Grade: {result.Grade}").Bold();
-				column.Item().Text($"Result: {result.PassStatus} | Published: {result.PublishedDate:yyyy-MM-dd}");
-			});
-			page.Footer().AlignCenter().Text(t => { t.Span("Page "); t.CurrentPageNumber(); });
-		})).GeneratePdf();
+		var bytes = await LazyServiceProvider.LazyGetRequiredService<ExamResultAppService>()
+			.RenderReleasedResultPdfAsync(result.ExamId, id, p.Student.Id, p.DivisionId);
 		return new(bytes, $"report-card-{result.ExamId:N}.pdf", "application/pdf");
 	}
-
 	private async Task<PublishedReportCard?> FindPublishedCardAsync(Guid id, MobilePlacement p)
 	{
 		var publication = await AsyncExecuter.SingleOrDefaultAsync(await GetPublishedCardsQueryAsync(p, id));

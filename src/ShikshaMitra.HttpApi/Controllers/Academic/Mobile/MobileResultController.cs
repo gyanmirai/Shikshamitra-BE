@@ -17,6 +17,7 @@ public class MobileResultController(IMobileResultAppService service) : ShikshaMi
 	[HttpGet("{id:guid}")] public async Task<Result<MobileResultDto>> Detail(Guid id, [FromQuery] MobileAcademicInput input) => Result.Success(await service.GetAsync(id, input));
 	[HttpGet("{id:guid}/subjects/{subjectId:guid}")] public async Task<Result<MobileSubjectResultDto>> Subject(Guid id, Guid subjectId, [FromQuery] MobileAcademicInput input) => Result.Success(await service.GetSubjectAsync(id, subjectId, input));
 	[HttpGet("{id:guid}/report-card/download")]
+	[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 	public async Task<IActionResult> ReportCard(Guid id, [FromQuery] MobileAcademicInput input)
 	{
 		var file = await service.DownloadReportCardAsync(id, input);

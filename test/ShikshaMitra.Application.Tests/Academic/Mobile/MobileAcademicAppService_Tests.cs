@@ -182,6 +182,40 @@ public partial class MobileAcademicAppService_Tests : ShikshaMitraApplicationTes
 		else await Should.ThrowAsync<Volo.Abp.Domain.Entities.EntityNotFoundException>(() => GetRequiredService<IMobileSyllabusAppService>().GetChapterAsync(f.ChapterId, input));
 	});
 
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public Task Attendance_overview_counts_the_entire_academic_year_for_student_and_guardian(bool parent) => WithUnitOfWorkAsync(async () =>
+	{
+		var tenantId = Guid.NewGuid(); using var tenant = GetRequiredService<ICurrentTenant>().Change(tenantId);
+		var f = await Seed(tenantId, parent); using var identity = SignIn(f.User.Id);
+		f.Enrollment.ConfirmAdmissionEffectiveDate(f.Year.StartDate);
+		await GetRequiredService<IRepository<StudentEnrollment, Guid>>().UpdateAsync(f.Enrollment, true);
+		var today = MobileAcademicContextAppService.SchoolToday;
+		foreach (var mark in new[]
+		{
+			(Date: today.AddDays(-21), Status: AttendanceStatus.Present, HalfDay: false, Credit: 1d),
+			(Date: today.AddDays(-14), Status: AttendanceStatus.Absent, HalfDay: false, Credit: 0d),
+			(Date: today.AddDays(-7), Status: AttendanceStatus.Present, HalfDay: true, Credit: .5d),
+			(Date: today, Status: AttendanceStatus.Present, HalfDay: false, Credit: 1d)
+		})
+		{
+			var day = new AttendanceDay(Guid.NewGuid(), tenantId, f.Year.Id,
+				f.Enrollment.StandardId!.Value, f.Enrollment.DivisionId!.Value, mark.Date, f.User.Id);
+			day.SaveRevision(Guid.NewGuid(), "fixture", true, "fixture", "{}");
+			await Insert(day);
+			var entry = new AttendanceEntry(Guid.NewGuid(), tenantId, day.Id, f.Student.Id, mark.Status, f.User.Id);
+			entry.SetDailyDetails(f.Enrollment.Id, mark.Date, false, mark.HalfDay, mark.Credit, false, null, "{}");
+			await Insert(entry);
+		}
+		var service = GetRequiredService<IMobileAttendanceAppService>();
+		var overview = await service.GetOverviewAsync(new() { StudentId = f.Student.Id, AcademicYearId = f.Year.Id });
+		overview.TotalPresent.ShouldBe(2);
+		overview.TotalAbsent.ShouldBe(1);
+		overview.TotalHalfDay.ShouldBe(1);
+		overview.CurrentPercentage.ShouldBe(62.5);
+	});
+
 	[Fact]
 	public Task Syllabus_progress_distinguishes_confirmed_and_approved_planning_for_the_students_year_and_division() => WithUnitOfWorkAsync(async () =>
 	{
@@ -424,7 +458,20 @@ public partial class MobileAcademicAppService_Tests : ShikshaMitraApplicationTes
 		var calendar = await service.GetCalendarAsync(new() { StudentId = f.Student.Id, AcademicYearId = f.Year.Id, Year = date.Year, Month = date.Month });
 		calendar.Single(x => x.Date == DateOnly.FromDateTime(date)).Status.ShouldBe("absent");
 		var reason = new MobileAbsenceInput { StudentId = f.Student.Id, AcademicYearId = f.Year.Id, Reason = "Medical appointment" };
-		if (parent) (await service.SetAbsenceReasonAsync(DateOnly.FromDateTime(date), reason)).Reason.ShouldBe("Medical appointment");
+		if (parent)
+		{
+			(await service.SetAbsenceReasonAsync(DateOnly.FromDateTime(date), reason)).Reason.ShouldBe("Medical appointment");
+			reason.Category = "family";
+			reason.Reason = "Family appointment";
+			var saved = await service.SetAbsenceReasonAsync(DateOnly.FromDateTime(date), reason);
+			saved.ReasonCategory.ShouldBe("family");
+			saved.Reason.ShouldBe("Family appointment");
+			var reloaded = (await service.GetCalendarAsync(new() { StudentId = f.Student.Id, AcademicYearId = f.Year.Id, Year = date.Year, Month = date.Month })).Single(x => x.Date == DateOnly.FromDateTime(date));
+			reloaded.ReasonCategory.ShouldBe("family");
+			reloaded.Reason.ShouldBe("Family appointment");
+			reason.Category = null;
+			(await service.SetAbsenceReasonAsync(DateOnly.FromDateTime(date), reason)).ReasonCategory.ShouldBe("family");
+		}
 		else await Should.ThrowAsync<AbpAuthorizationException>(() => service.SetAbsenceReasonAsync(DateOnly.FromDateTime(date), reason));
 	});
 

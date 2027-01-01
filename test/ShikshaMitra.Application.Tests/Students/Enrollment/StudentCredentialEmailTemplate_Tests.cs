@@ -12,7 +12,7 @@ namespace ShikshaMitra.Students;
 public class StudentCredentialEmailTemplate_Tests
 {
 	[Fact]
-	public void First_credentials_show_the_four_details_and_an_unlinked_store_badge()
+	public void First_credentials_show_the_four_details_secure_setup_link_and_an_unlinked_store_badge()
 	{
 		var (state, user) = Sample();
 		var document = Render(state, user, "DemoOnly!4827", "https://school.example/account/reset-password?token=sample", true);
@@ -24,9 +24,21 @@ public class StudentCredentialEmailTemplate_Tests
 		badge.ShouldNotBeNull();
 		new Uri(badge.GetAttribute("src")!).Host.ShouldBe("play.google.com");
 		badge.Closest("a").ShouldBeNull();
-		document.QuerySelectorAll("a").ShouldBeEmpty();
+		var setupLink = document.QuerySelectorAll("a").Single();
+		setupLink.TextContent.ShouldBe("Open secure setup link");
+		setupLink.GetAttribute("href").ShouldBe("https://school.example/account/reset-password?token=sample");
 		document.Body!.TextContent.ShouldNotContain("coming soon", Case.Insensitive);
-		document.Body.TextContent.ShouldContain("Change your temporary password when you first sign in.");
+		document.Body.TextContent.ShouldContain("Sign in with your temporary password and create a new password when prompted.");
+	}
+
+	[Fact]
+	public void Previously_confirmed_owner_can_change_a_temporary_password_on_first_sign_in()
+	{
+		var (state, user) = Sample();
+		user.SetEmailConfirmed(true);
+		var document = Render(state, user, "DemoOnly!4827", "https://school.example/account/reset-password?token=sample", true);
+		document.QuerySelectorAll("a").ShouldBeEmpty();
+		document.Body!.TextContent.ShouldContain("Change your temporary password when you first sign in.");
 	}
 
 	[Fact]

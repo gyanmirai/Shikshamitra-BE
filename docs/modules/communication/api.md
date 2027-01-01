@@ -86,6 +86,8 @@ The opt-in `All_four_guardian_events_create_one_inbox_item_and_send_to_two_stagi
 | GET /notifications/me/inbox/{id}/announcement-documents | List authorized announcement attachment names, indexes, types and sizes. |
 | GET /notifications/me/inbox/{id}/announcement-documents/{index} | Download the specified authorized attachment. |
 
+For verified guardian and student recipients, inbox items scoped to a linked student include `studentId` after the existing ownership and association checks. Homework, assignment, exam, result, timetable and calendar notifications also expose `sourceType`, `sourceId` and `eventKey` for typed mobile navigation. The read and acknowledgement responses retain the same metadata. Unrecognized academic sources and non-family recipients do not receive additional record IDs; the destination APIs still enforce their own student, tenant and record access checks.
+
 If the unread count is cancelled by the aborted HTTP request before the response starts, the server records 499.
 The disconnected client receives no count.
 Independent cancellations, authorization failures and other errors keep their usual handling.

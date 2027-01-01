@@ -419,7 +419,7 @@ public partial class NotificationSelfApi_Tests(ShikshaMitraApiTestFactory factor
 		quietHoursEnabled = true, quietHoursStart = "20:00", quietHoursEnd = "07:00", concurrencyStamp = stamp
 	};
 
-	private async Task<Guid> CreatePersonalUserAsync(bool active = true, Guid? tenantOverride = null)
+	private async Task<Guid> CreatePersonalUserAsync(bool active = true, Guid? tenantOverride = null, bool verified = false)
 	{
 		using var scope = Factory.Services.CreateScope(); var services = scope.ServiceProvider;
 		var tenantId = tenantOverride ?? Guid.Parse(TestAuthHandler.TestTenantId);
@@ -427,6 +427,8 @@ public partial class NotificationSelfApi_Tests(ShikshaMitraApiTestFactory factor
 		using var uow = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
 		var db = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
 		var id = Guid.NewGuid(); var user = new IdentityUser(id, $"notification-{id:N}", $"{id:N}@example.test", tenantId);
-		user.SetIsActive(active); db.Add(user); await uow.CompleteAsync(); return id;
+		user.SetIsActive(active);
+		if (verified) user.SetEmailConfirmed(true);
+		db.Add(user); await uow.CompleteAsync(); return id;
 	}
 }

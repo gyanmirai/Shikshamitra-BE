@@ -100,6 +100,21 @@ public class UserSessionProof_Tests
 	}
 
 	[Fact]
+	public async Task Authorization_code_session_cannot_outlive_the_authenticated_browser_deadline()
+	{
+		var proof = Proof();
+		var principal = Principal();
+		var deadline = DateTimeOffset.UtcNow.AddMinutes(1);
+		await proof.IssueAsync(principal, Account, School, "original", maximumExpiry: deadline);
+		principal.GetAccessTokenLifetime()!.Value.ShouldBeLessThanOrEqualTo(TimeSpan.FromMinutes(1));
+		principal.GetRefreshTokenLifetime()!.Value.ShouldBeLessThanOrEqualTo(TimeSpan.FromMinutes(1));
+		await proof.ContinueAsync(principal);
+		principal.GetRefreshTokenLifetime()!.Value.ShouldBeLessThanOrEqualTo(TimeSpan.FromMinutes(1));
+		await Should.ThrowAsync<InvalidOperationException>(() => proof.IssueAsync(Principal(), Account, School, "original",
+			maximumExpiry: DateTimeOffset.UtcNow.AddMinutes(-1)));
+	}
+
+	[Fact]
 	public async Task Client_specific_shorter_token_lifetimes_are_preserved()
 	{
 		var applications = Substitute.For<IOpenIddictApplicationManager>();

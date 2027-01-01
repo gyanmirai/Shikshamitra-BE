@@ -22,10 +22,13 @@ public sealed class UserSessionProof(
 	private readonly ITimeLimitedDataProtector tickets = protection
 		.CreateProtector("ShikshaMitra.UserSession.v1").ToTimeLimitedDataProtector();
 
-	public async Task IssueAsync(ClaimsPrincipal principal, Guid id, Guid? tenant, string stamp, string? clientId = null)
+	public async Task IssueAsync(ClaimsPrincipal principal, Guid id, Guid? tenant, string stamp, string? clientId = null,
+		DateTimeOffset? maximumExpiry = null)
 	{
 		if (string.IsNullOrEmpty(stamp)) throw new InvalidOperationException("The account has no security stamp.");
 		var expires = DateTimeOffset.UtcNow.AddHours(Math.Clamp(configuration.GetValue("Security:SessionMaxHours", 12), 1, 24));
+		if (maximumExpiry is { } maximum && maximum < expires) expires = maximum;
+		if (expires <= DateTimeOffset.UtcNow) throw new InvalidOperationException("The authenticated session has expired.");
 		principal.SetClaim(ClaimName, tickets.Protect(Binding(id, tenant, stamp), expires));
 		await ApplyLifetimeAsync(principal, expires, clientId);
 	}

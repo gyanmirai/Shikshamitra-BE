@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Extensions.DependencyInjection;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.RateLimiting;
@@ -546,6 +547,8 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 		context.Services.ConfigureApplicationCookie(options =>
 		{
 			ApiCookieAuthentication.Configure(options);
+			ApiCookieAuthentication.ConfigureSessionLifetime(options,
+				TimeSpan.FromHours(Math.Clamp(configuration.GetValue("Security:SessionMaxHours", 12), 1, 24)));
 			options.Cookie.SecurePolicy = allowInsecureLocalAuth
 				? CookieSecurePolicy.SameAsRequest
 				: CookieSecurePolicy.Always;
@@ -553,6 +556,7 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 				? SameSiteMode.Lax
 				: SameSiteMode.None;
 		});
+		context.Services.Configure<SecurityStampValidatorOptions>(options => options.ValidationInterval = TimeSpan.Zero);
 	}
 	private X509Certificate2 GetEncryptionCertificate(IWebHostEnvironment environment, IConfiguration config)
 	{

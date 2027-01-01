@@ -1,8 +1,12 @@
 using System;
 using System.Security.Claims;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Identity;
 using OpenIddict.Abstractions;
 using ShikshaMitra.Middleware;
+using ShikshaMitra.Security;
 using ShikshaMitra.Students.Portal;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Identity;
@@ -13,7 +17,7 @@ using Volo.Abp.Security.Claims;
 namespace ShikshaMitra.Controllers;
 
 public sealed class StudentPortalSessionClaimsHandler(StudentAppAccessEnforcement access, ICurrentTenant tenant,
-	IdentityUserManager users, UserSessionProof sessions)
+	IdentityUserManager users, UserSessionProof sessions, IHttpContextAccessor http)
 	: IAbpOpenIddictClaimsPrincipalHandler, ITransientDependency
 {
 	public async Task HandleAsync(AbpOpenIddictClaimsPrincipalHandlerContext context)
@@ -36,7 +40,12 @@ public sealed class StudentPortalSessionClaimsHandler(StudentAppAccessEnforcemen
 			var user = await users.FindByIdAsync(userId.ToString());
 			if (user == null || user.TenantId != school)
 				throw new InvalidOperationException("The authenticated account is not available.");
-			await sessions.IssueAsync(principal, userId, school, user.SecurityStamp, context.OpenIddictRequest.ClientId);
+			var cookie = await http.HttpContext!.AuthenticateAsync(IdentityConstants.ApplicationScheme);
+			if (!cookie.Succeeded || ApiCookieAuthentication.GetSessionDeadline(cookie.Properties) is not { } deadline ||
+				cookie.Principal?.FindFirst(AbpClaimTypes.UserId)?.Value != principal.FindFirst(AbpClaimTypes.UserId)?.Value ||
+				cookie.Principal?.FindFirst(AbpClaimTypes.TenantId)?.Value != principal.FindFirst(AbpClaimTypes.TenantId)?.Value)
+				throw new InvalidOperationException("The browser session is no longer available.");
+			await sessions.IssueAsync(principal, userId, school, user.SecurityStamp, context.OpenIddictRequest.ClientId, deadline);
 			if (school.HasValue) revision = await access.GetSessionRevisionAsync(userId);
 		}
 		ApplyRevision(principal, revision);

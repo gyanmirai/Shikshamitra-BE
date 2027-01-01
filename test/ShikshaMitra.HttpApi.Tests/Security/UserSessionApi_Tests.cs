@@ -22,11 +22,14 @@ namespace ShikshaMitra.Security;
 public class UserSessionApi_Tests(ShikshaMitraApiTestFactory factory) : ShikshaMitraApiTestBase(factory)
 {
 	[Fact]
-	public async Task Ordinary_account_password_change_revokes_the_access_and_latest_refresh_token()
+	public async Task Ordinary_account_password_change_and_global_logout_revoke_existing_sessions()
 	{
 		var school = Guid.Parse(TestAuthHandler.TestTenantId);
 		var id = Guid.NewGuid();
 		var username = $"session-{id:N}";
+		var neighborId = Guid.NewGuid();
+		var neighborUsername = $"session-{neighborId:N}";
+		var neighborPassword = $"Meadow!9{neighborId:N}";
 		var originalPassword = $"Forest!9{id:N}";
 		var newPassword = $"Harbor!8{Guid.NewGuid():N}";
 		var clientId = $"session-proof-{id:N}";
@@ -37,6 +40,9 @@ public class UserSessionApi_Tests(ShikshaMitraApiTestFactory factory) : ShikshaM
 			var user = new IdentityUser(id, username, username + "@example.invalid", school);
 			user.SetEmailConfirmed(true);
 			Assert.True((await scope.ServiceProvider.GetRequiredService<IdentityUserManager>().CreateAsync(user, originalPassword)).Succeeded);
+			var neighbor = new IdentityUser(neighborId, neighborUsername, neighborUsername + "@example.invalid", school);
+			neighbor.SetEmailConfirmed(true);
+			Assert.True((await scope.ServiceProvider.GetRequiredService<IdentityUserManager>().CreateAsync(neighbor, neighborPassword)).Succeeded);
 			await scope.ServiceProvider.GetRequiredService<IOpenIddictApplicationManager>().CreateAsync(new OpenIddictApplicationDescriptor {
 				ClientId = clientId,
 				ClientType = OpenIddictConstants.ClientTypes.Public,
@@ -59,6 +65,9 @@ public class UserSessionApi_Tests(ShikshaMitraApiTestFactory factory) : ShikshaM
 		api.BaseAddress = login.BaseAddress;
 		api.DefaultRequestHeaders.Add("__tenant", school.ToString());
 		api.DefaultRequestHeaders.Add("X-Test-Real-Bearer", "true");
+		using var anonymousRevocation = await login.PostAsJsonAsync("/api/security/me/sessions/revoke-all", new { password = originalPassword });
+		Assert.Equal(HttpStatusCode.Unauthorized, anonymousRevocation.StatusCode);
+		var neighborSession = await ExchangeAsync(Password(neighborPassword, neighborUsername));
 
 		var original = await ExchangeAsync(Password(originalPassword));
 		SetBearer(original);
@@ -80,8 +89,35 @@ public class UserSessionApi_Tests(ShikshaMitraApiTestFactory factory) : ShikshaM
 		SetBearer(newRefresh);
 		await ExpectContextAsync(HttpStatusCode.OK);
 
-		Dictionary<string, string> Password(string password) => new() {
-			["grant_type"] = "password", ["client_id"] = clientId, ["username"] = username, ["password"] = password,
+		var secondSession = await ExchangeAsync(Password(newPassword));
+		SetBearer(secondSession);
+		await ExpectContextAsync(HttpStatusCode.OK);
+
+		using var denied = await api.PostAsJsonAsync("/api/security/me/sessions/revoke-all", new { password = originalPassword });
+		Assert.Equal(HttpStatusCode.BadRequest, denied.StatusCode);
+		await ExpectContextAsync(HttpStatusCode.OK);
+		using var missing = await api.PostAsJsonAsync("/api/security/me/sessions/revoke-all", new { password = "" });
+		Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
+		await ExpectContextAsync(HttpStatusCode.OK);
+		using var revokeAll = await api.PostAsJsonAsync("/api/security/me/sessions/revoke-all", new { password = newPassword });
+		Assert.Equal(HttpStatusCode.NoContent, revokeAll.StatusCode);
+		Assert.True(revokeAll.Headers.CacheControl?.NoStore);
+		await ExpectContextAsync(HttpStatusCode.Unauthorized);
+		SetBearer(newRefresh);
+		await ExpectContextAsync(HttpStatusCode.Unauthorized);
+		await ExchangeAsync(Refresh(secondSession), HttpStatusCode.BadRequest);
+		await ExchangeAsync(Refresh(newRefresh), HttpStatusCode.BadRequest);
+		SetBearer(neighborSession);
+		await ExpectContextAsync(HttpStatusCode.OK);
+		var neighborRefresh = await ExchangeAsync(Refresh(neighborSession));
+		SetBearer(neighborRefresh);
+		await ExpectContextAsync(HttpStatusCode.OK);
+		var afterLogout = await ExchangeAsync(Password(newPassword));
+		SetBearer(afterLogout);
+		await ExpectContextAsync(HttpStatusCode.OK);
+
+		Dictionary<string, string> Password(string password, string? account = null) => new() {
+			["grant_type"] = "password", ["client_id"] = clientId, ["username"] = account ?? username, ["password"] = password,
 			["scope"] = "openid profile email offline_access ShikshaMitra"
 		};
 		Dictionary<string, string> Refresh(JsonElement grant) => new() {

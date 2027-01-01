@@ -76,6 +76,7 @@ public class ShikshaMitraApiTestFactory : WebApplicationFactory<Program>
 	protected virtual bool InitializeTestData => true;
 	protected virtual bool IncludeHrFixtures => true;
 	protected virtual bool SeedPayslipSchoolProfile => false;
+	protected virtual bool UseNativeIdentityCookies => false;
 	protected override IHost CreateHost(IHostBuilder builder)
 	{
 		var host = base.CreateHost(builder);
@@ -317,7 +318,7 @@ public class ShikshaMitraApiTestFactory : WebApplicationFactory<Program>
 
 		builder.ConfigureTestServices(services =>
 		{
-			AddTestAuthentication(services);
+			AddTestAuthentication(services, UseNativeIdentityCookies);
 			RemoveAbpIdentityDataSeedContributor(services);
 			services.AddTransient<StudentSeederContributor, NoOpStudentSeeder>();
 			services.Replace(ServiceDescriptor.Singleton<IEmployeeEmailService, NoOpEmployeeEmailService>());
@@ -405,7 +406,7 @@ public class ShikshaMitraApiTestFactory : WebApplicationFactory<Program>
 		});
 	}
 
-	private static void AddTestAuthentication(IServiceCollection services)
+	private static void AddTestAuthentication(IServiceCollection services, bool useNativeIdentityCookies)
 	{
 		services.AddAuthentication(TestAuthHandler.SchemeName)
 			.AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(
@@ -424,6 +425,10 @@ public class ShikshaMitraApiTestFactory : WebApplicationFactory<Program>
 			{
 				// Keep token request parsing/sign-in native so security regressions can
 				// exercise /connect/token. Normal API auth still defaults to TestAuth.
+				if (useNativeIdentityCookies && (scheme.Name == IdentityConstants.ApplicationScheme ||
+					scheme.Name == IdentityConstants.ExternalScheme || scheme.Name == IdentityConstants.TwoFactorRememberMeScheme ||
+					scheme.Name == IdentityConstants.TwoFactorUserIdScheme))
+					continue;
 				if (scheme.Name != TestAuthHandler.SchemeName && scheme.Name != OpenIddictServerAspNetCoreDefaults.AuthenticationScheme &&
 					scheme.Name != OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme)
 				{

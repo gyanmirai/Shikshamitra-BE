@@ -103,7 +103,7 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: python3 scripts/testing/check-security-diagnostics.py "${BASE_SHA:-HEAD^}" "$RUNNER_TEMP/ef-build.log" "$RUNNER_TEMP/http-build.log"
-      - name: Verify read-only security alerts on isolated PostgreSQL
+      - name: Verify read-only account inventory and security alerts on isolated PostgreSQL
         run: python3 scripts/testing/protection-recovery.py --pg-bin "$(pg_config --bindir)" --scratch "$RUNNER_TEMP" --signals-only
       - name: Rehearse protected Student and HR migrations and restores
         run: |
@@ -131,6 +131,11 @@ jobs:
         run: >-
           python3 scripts/testing/run-security-tests.py test/ShikshaMitra.Application.Tests
           --filter "FullyQualifiedName~PdfRemoteAssetReader_Tests|FullyQualifiedName~WebPushEndpointValidator_Tests|FullyQualifiedName~WebPushNotificationChannel_Tests"
+      - name: Check Office archive expansion and attendance workbook imports
+        run: |
+          python3 scripts/testing/run-security-tests.py test/ShikshaMitra.Domain.Tests --filter "FullyQualifiedName~FileValidationService_Tests"
+          python3 scripts/testing/run-security-tests.py test/ShikshaMitra.Application.Tests --filter "FullyQualifiedName~AttendanceImportHeaderAliases_Tests"
+          python3 scripts/testing/run-security-tests.py test/ShikshaMitra.HttpApi.Tests --filter "FullyQualifiedName~AttendanceImportApi_Tests.Should_Return_Error_For_Malformed_File"
       - name: Check account creation and password changes against the password blocklist
         run: |
           python3 scripts/testing/run-security-tests.py test/ShikshaMitra.Application.Tests --filter "FullyQualifiedName~SchoolPasswordValidator_Tests"
@@ -138,7 +143,7 @@ jobs:
       - name: Check account-bound session lifetime and credential revocation
         run: >-
           python3 scripts/testing/run-security-tests.py test/ShikshaMitra.HttpApi.Tests
-          --filter "FullyQualifiedName~UserSessionProof_Tests|FullyQualifiedName~UserSessionApi_Tests"
+          --filter "FullyQualifiedName~UserSessionProof_Tests|FullyQualifiedName~UserSessionApi_Tests|FullyQualifiedName~ApiCookieAuthentication_Tests|FullyQualifiedName~BrowserSessionApi_Tests"
       - name: Check PDF rendering with local resources
         run: >-
           python3 scripts/testing/run-security-tests.py test/ShikshaMitra.HttpApi.Tests

@@ -4,12 +4,16 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using OpenIddict.Abstractions;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Traits;
+using ShikshaMitra.EntityFrameworkCore;
+using Volo.Abp.EntityFrameworkCore;
 using Volo.Abp.Identity;
 using Volo.Abp.MultiTenancy;
 using Volo.Abp.Uow;
@@ -102,6 +106,17 @@ public class UserSessionApi_Tests(ShikshaMitraApiTestFactory factory) : ShikshaM
 		using var revokeAll = await api.PostAsJsonAsync("/api/security/me/sessions/revoke-all", new { password = newPassword });
 		Assert.Equal(HttpStatusCode.NoContent, revokeAll.StatusCode);
 		Assert.True(revokeAll.Headers.CacheControl?.NoStore);
+		using (var scope = Factory.Services.CreateScope())
+		using (scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(school))
+		using (var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true))
+		{
+			var db = await scope.ServiceProvider.GetRequiredService<IDbContextProvider<AuthenticationDbContext>>().GetDbContextAsync();
+			var events = await db.SecurityLogs.AsNoTracking().Where(log => log.UserId == id && log.TenantId == school &&
+				log.Action == "AllSessionsRevoked").ToListAsync();
+			var securityEvent = Assert.Single(events);
+			Assert.DoesNotContain(newPassword, JsonSerializer.Serialize(securityEvent.ExtraProperties));
+			await unit.CompleteAsync();
+		}
 		await ExpectContextAsync(HttpStatusCode.Unauthorized);
 		SetBearer(newRefresh);
 		await ExpectContextAsync(HttpStatusCode.Unauthorized);

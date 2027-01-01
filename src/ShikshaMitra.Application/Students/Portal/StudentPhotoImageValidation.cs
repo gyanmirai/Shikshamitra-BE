@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.IO;
+using ShikshaMitra.Common;
 using SkiaSharp;
 using Volo.Abp;
 
@@ -121,22 +122,5 @@ internal static class StudentPhotoImageValidation
 		throw new InvalidDataException();
 	}
 
-	private static readonly uint[] CrcTable = CreateCrcTable();
-	internal static uint Crc32(ReadOnlySpan<byte> data)
-	{
-		var crc = uint.MaxValue;
-		foreach (var value in data) crc = CrcTable[(crc ^ value) & 255] ^ (crc >> 8);
-		return ~crc;
-	}
-	private static uint[] CreateCrcTable()
-	{
-		var table = new uint[256];
-		for (uint i = 0; i < table.Length; i++)
-		{
-			var value = i;
-			for (var bit = 0; bit < 8; bit++) value = (value & 1) != 0 ? 0xedb88320u ^ (value >> 1) : value >> 1;
-			table[i] = value;
-		}
-		return table;
-	}
+	internal static uint Crc32(ReadOnlySpan<byte> data) => Crc32Checksum.Compute(data);
 }

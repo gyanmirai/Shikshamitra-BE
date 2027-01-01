@@ -69,7 +69,7 @@ V4.4.4,2,API,Day 85,Open,Trace socket credentials back to authenticated sessions
 V5.1.1,2,Documents,Day 85,Open,Document upload matrix by school workflow,,
 V5.2.1,1,Documents,Day 80,Partial,Verify upload size ceilings across layers,src/ShikshaMitra.Domain/Students/Documents/DocumentFileValidator.cs,
 V5.2.2,1,Documents,Day 80,Partial,Match file signatures to accepted types,src/ShikshaMitra.Domain/Students/Documents/DocumentFileValidator.cs,
-V5.2.3,2,Documents,Day 85,Open,Measure expanded archive size limits,,
+V5.2.3,2,Documents,Day 85,Partial,Measure expanded archive limits across upload entry points,test/ShikshaMitra.Domain.Tests/Common/FileValidationService_Tests.cs,
 V5.3.1,1,Documents,Day 80,Open,Check execution policy for any public file store,,
 V5.3.2,1,Documents,Day 80,Partial,Confirm generated object paths and tenant binding,src/ShikshaMitra.Application/Transport/TransportReportRunner.cs,
 V5.4.1,2,Documents,Day 85,Partial,Review user-selected file references,src/ShikshaMitra.Domain/Students/Documents/DocumentFileValidator.cs,
@@ -119,14 +119,14 @@ V7.2.3,1,Identity,Day 80,Open,Review opaque session identifiers,,
 V7.2.4,1,Identity,Day 80,Open,Verify replacement on reauthentication,,
 V7.3.1,2,Identity,Day 85,Open,Measure inactivity enforcement,,
 V7.3.2,2,Identity,Day 85,Partial,Verify absolute timeout and SSO reauthentication across deployed clients,test/ShikshaMitra.HttpApi.Tests/Security/UserSessionProof_Tests.cs,
-V7.4.1,1,Identity,Day 80,Partial,Confirm logout and expiry invalidate active sessions,,src/auth-token.test.ts
+V7.4.1,1,Identity,Day 80,Partial,Confirm logout and expiry invalidate active sessions,test/ShikshaMitra.HttpApi.Tests/Security/UserSessionApi_Tests.cs,src/layouts/components/sign-out-button.test.tsx
 V7.4.2,1,Identity,Day 80,Partial,Confirm suspension invalidates existing access,test/ShikshaMitra.HttpApi.Tests/Security/AuthenticatedEntryApi_Tests.cs,
 V7.4.3,2,Identity,Day 85,Partial,Verify all factor-change flows and legacy session termination,test/ShikshaMitra.HttpApi.Tests/Security/UserSessionApi_Tests.cs,
-V7.4.4,2,Identity,Day 85,Open,Verify logout visibility in protected layouts,,
+V7.4.4,2,Identity,Day 85,Partial,Verify logout visibility in all protected layouts,,src/layouts/components/account-menu.test.tsx
 V7.4.5,2,Identity,Day 85,Open,Test administrator session termination scope,,
 V7.5.1,2,Identity,Day 85,Open,Check reauthentication for account changes,,
-V7.5.2,2,Identity,Day 85,Open,Verify personal session inventory and termination,,
-V7.6.1,2,Identity,Day 85,Open,Compare client and identity provider revocation timing,,
+V7.5.2,2,Identity,Day 85,Partial,Verify personal session inventory and individual termination,test/ShikshaMitra.HttpApi.Tests/Security/UserSessionApi_Tests.cs,src/layouts/components/sign-out-button.test.tsx
+V7.6.1,2,Identity,Day 85,Partial,Compare client and identity provider revocation timing,test/ShikshaMitra.HttpApi.Tests/Security/BrowserSessionApi_Tests.cs,
 V7.6.2,2,Identity,Day 85,Open,Check user intent before federated sign-in,,
 V8.1.1,1,Authorization,Day 80,Partial,Finish action and resource permission matrices,docs/common/security/permission-consistency.md,
 V8.1.2,2,Authorization,Day 85,Partial,Document readable and writable fields by role,docs/common/security/transport-report-access.md,

@@ -6,7 +6,11 @@ Human sessions issued by password sign-in and authorization-code authorization r
 
 API requests bearing the proof also check it against the persisted account state. Password changes and other changes that rotate the security stamp invalidate both the old refresh grant and proof-bearing access tokens. The check reuses the indexed account read for privileged session enforcement. This applies independently of the separate authenticator proof. Machine-client credentials follow their existing service authentication policy.
 
-At rollout, older human refresh grants that lack a proof require a new sign-in. Previously issued access tokens without a proof remain subject to the existing expiry, suspension and authorization controls. Review legacy token expiration and coordinate key-ring availability across instances before enabling the release. The absolute duration is a policy choice for the school day. Inactivity expiry, browser SSO reauthentication, explicit logout revocation across clients and production concurrency still require separate verification. See [NIST session management guidance](https://pages.nist.gov/800-63-4/sp800-63b.html#SessionManagement).
+The account owner can terminate all sessions through `POST /api/security/me/sessions/revoke-all` using the current bearer token and current password. The service resolves the owner from the authenticated principal, checks the school and active account, rejects impersonation, and verifies the password with identity lockout accounting. Successful verification rotates the security stamp, revokes the account's stored OpenIddict grants, and records `AllSessionsRevoked` in the identity security log. The password is excluded from application auditing. The endpoint returns 204 on completion and a generic 400 on failed password verification.
+
+The native Identity application cookie uses the same configurable maximum duration, fixed expiration and security-stamp revalidation. Authorization-code session proofs are capped by the initiating browser cookie deadline. Existing native cookies issued without the fixed deadline require sign-in. A new password or current-stamp change invalidates older native cookies when they are validated.
+
+At rollout, older human refresh grants that lack a proof require a new sign-in. Previously issued access tokens without a proof remain subject to the existing expiry, suspension and authorization controls. Review legacy token expiration and coordinate key-ring availability across instances before enabling the release. Verify real authorization-code and external identity workflows in staging. Inactivity expiry, individual session termination, session inventory and production concurrency require further work. See [NIST session management guidance](https://pages.nist.gov/800-63-4/sp800-63b.html#SessionManagement).
 
 ## Password screening
 
@@ -15,6 +19,12 @@ The ABP identity manager registers a server-side password validator for new pass
 The embedded snapshot has 97,746 distinct SHA-256 fingerprints truncated to 128 bits, derived from the [NCSC common-password list in SecLists at commit 1a7bb9127](https://github.com/danielmiessler/SecLists/blob/1a7bb9127eca9e6ff2fc0301c597fe6e16a0cb56/Passwords/Common-Credentials/100k-most-used-passwords-NCSC.txt). The source SHA-256 is `c2e5696882c603b76bb67a47ee970897e5a76fc4c3f5547abe3d0ca340c576e0` and embedded binary SHA-256 is `2dd10b44299341e562e404afb09f2653c03a31e6089bf60293bbc63540b2686b`. Attribution is retained beside the resource. Reproduce from the pinned snapshot using PowerShell 7 and `scripts/testing/build-common-password-blocklist.ps1 -SourcePath <local-copy>`. No candidate password or fingerprint is sent to a lookup service or written to application logs by this validator.
 
 Review the snapshot periodically, confirm coverage against actual tenant password policies, and plan an approved update before replacing the pinned data. Existing composition and length settings are separate. See [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html) and the ASVS Level 2 register.
+
+## Office uploads
+
+Office document validation checks archive entry count, entry names, duplicate parts, declared and streamed expanded size, entry CRC consistency, standard document structure and macro-content restrictions. The existing 50 MiB expanded-size limit applies before the Office archive is accepted. Attendance Excel uploads use the same validator before opening the workbook, and sparse rows retain their original worksheet row numbers. The attendance upload limit remains 5 MiB. Run `FileValidationService_Tests` and `AttendanceImportHeaderAliases_Tests`, including generated templates, expansion limits, incorrect entry-size declarations and malformed archives. Verify representative upload sizes in staging.
+
+Profile picture validation requires the file extension to match the detected JPEG, PNG, GIF or WebP signature. Signature validation is an initial file-type check. Review image decoding, dimension limits and malware scanning at each upload and delivery path.
 
 ## External PDF assets
 

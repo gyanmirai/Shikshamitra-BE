@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.IO.Compression;
 using System.Text;
 using ClosedXML.Excel;
 using ShikshaMitra.Common;
@@ -11,6 +12,42 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
 public class AttendanceImportHeaderAliases_Tests
 {
+    [Fact]
+    public void Should_Reject_Excessive_Archive_Entries_Before_Workbook_Parsing()
+    {
+        using var stream = new MemoryStream();
+        using (var archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            for (var index = 0; index < 513; index++)
+            {
+                using var entry = archive.CreateEntry($"xl/worksheets/sheet{index}.xml").Open();
+                entry.WriteByte(0);
+            }
+        }
+        var error = Should.Throw<BusinessException>(() => AttendanceImportFileParser.ParseFile("attendance.xlsx", stream.ToArray()));
+        error.Code.ShouldBe(HRErrorCodes.AttendanceImportMalformedFile);
+    }
+
+    [Fact]
+    public void Should_Preserve_Actual_Row_Numbers_In_Sparse_Workbook()
+    {
+        using var workbook = new XLWorkbook();
+        var sheet = workbook.AddWorksheet("Attendance");
+        sheet.Cell(1, 1).Value = "Attendance Date";
+        sheet.Cell(1, 2).Value = "Staff Code";
+        sheet.Cell(2, 1).Value = "2026-10-05";
+        sheet.Cell(2, 2).Value = "EMP001";
+        sheet.Cell(100000, 1).Value = "2026-10-06";
+        sheet.Cell(100000, 2).Value = "EMP002";
+        using var stream = new MemoryStream();
+        workbook.SaveAs(stream);
+        var rows = AttendanceImportFileParser.ParseFile("attendance.xlsx", stream.ToArray());
+        rows.Count.ShouldBe(2);
+        rows[0].RowNumber.ShouldBe(2);
+        rows[1].RowNumber.ShouldBe(100000);
+        rows[1].EmployeeCode.ShouldBe("EMP002");
+    }
+
     [Fact]
     public async System.Threading.Tasks.Task Generated_Template_Should_Use_Staff_Headers_And_Roundtrip()
     {

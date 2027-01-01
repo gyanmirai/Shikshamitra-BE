@@ -1093,6 +1093,9 @@ public partial class ExamSeatAllocationAppService_Tests : ShikshaMitraApplicatio
 				var publishedScopes = await _seatAllocationAppService.GetSeatingPlanScopesAsync(exam.Id);
 				publishedScopes.Items.Count.ShouldBe(2);
 				publishedScopes.Items.ShouldAllBe(scope => planIds.Contains(scope.SeatingPlanId) && scope.IsLocked);
+				publishedScopes.AvailableSubjects.Count.ShouldBe(2);
+				publishedScopes.Items.ShouldAllBe(scope => scope.Subjects.Count == 1 && scope.TotalStudents == 2 &&
+					scope.AllocatedStudents == 2 && scope.PendingStudents == 0 && scope.AllocationProgress == 100);
 				var publicationAudits = await _auditLogRepository.GetListAsync(log =>
 					log.ExamId == exam.Id && log.Action == SeatingPlanAuditAction.ExaminationPublished);
 				publicationAudits.Count.ShouldBe(2);

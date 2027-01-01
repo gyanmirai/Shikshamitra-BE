@@ -36,6 +36,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Data.Common;
 using System.Net;
+using System.Net.Http;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -325,6 +326,25 @@ public sealed partial class MobileAcademicPostgresApi_Tests
 			cancel.StatusCode.ShouldBe(HttpStatusCode.OK, await cancel.Content.ReadAsStringAsync());
 		}
 		finally { foreach (var response in responses) response.Dispose(); }
+		var leaveAttachmentRoute = "/api/mobile/v1/academics/attendance/leave-requests/attachments";
+		(await DefaultContainerCount()).ShouldBe(0);
+		var firstUploads = await Task.WhenAll(Enumerable.Range(0, 4).Select(async i =>
+		{
+			using var body = new MultipartFormDataContent();
+			var part = new ByteArrayContent(Encoding.ASCII.GetBytes($"%PDF-1.4\nSynthetic leave {i}"));
+			part.Headers.ContentType = new("application/pdf");
+			body.Add(part, "file", $"synthetic-leave-{i}.pdf");
+			using var uploaded = await client.PostAsync(leaveAttachmentRoute + query, body);
+			uploaded.StatusCode.ShouldBe(HttpStatusCode.OK, await uploaded.Content.ReadAsStringAsync());
+			return (await uploaded.Content.ReadFromJsonAsync<Result<MobileAttachmentDto>>(JsonOptions))!.Data!;
+		}));
+		firstUploads.Select(x => x.Id).Distinct().Count().ShouldBe(4);
+		(await DefaultContainerCount()).ShouldBe(1);
+		foreach (var requestedUpload in firstUploads)
+		{
+			using var removed = await client.DeleteAsync(leaveAttachmentRoute + $"/{requestedUpload.Id}" + query);
+			removed.StatusCode.ShouldBe(HttpStatusCode.NoContent, await removed.Content.ReadAsStringAsync());
+		}
 		using var uploadBody = new System.Net.Http.MultipartFormDataContent();
 		var bytes = Encoding.ASCII.GetBytes("%PDF-1.4\nSynthetic mobile attachment");
 		var content = new System.Net.Http.ByteArrayContent(bytes); content.Headers.ContentType = new("application/pdf");
@@ -343,6 +363,15 @@ public sealed partial class MobileAcademicPostgresApi_Tests
 		await CheckHomeworkSubmissionsAsync(client, f, factory, tenantId);
 		await CheckCompletionAcknowledgmentAsync(client, f, factory, tenantId);
 		await CheckElectivePreferencesAsync(client, f, factory, tenantId);
+
+		async Task<long> DefaultContainerCount()
+		{
+			await using var connection = new NpgsqlConnection(factory.ConnectionString);
+			await connection.OpenAsync();
+			await using var count = new NpgsqlCommand("SELECT count(*) FROM \"AbpBlobContainers\" WHERE \"TenantId\" = @tenant AND \"Name\" = 'default'", connection);
+			count.Parameters.AddWithValue("tenant", tenantId);
+			return (long)(await count.ExecuteScalarAsync())!;
+		}
 	}
 }
 

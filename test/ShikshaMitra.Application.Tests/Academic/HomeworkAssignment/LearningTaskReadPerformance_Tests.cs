@@ -22,6 +22,76 @@ public class LearningTaskReadPerformance_Tests : SubjectTeacherReassignmentTestB
 	[Theory]
 	[InlineData(false)]
 	[InlineData(true)]
+	public async Task File_Submission_Should_Resolve_Student_Division_Without_Hydrating_Student_Graph(bool assignment)
+	{
+		await WithUnitOfWorkAsync(async () =>
+		{
+			using (Tenant.Change(TenantId))
+			using (AsAdmin())
+			{
+				await SeedAllocationAsync();
+				var medium = await GetRequiredService<IRepository<EducationMedium, Guid>>().GetAsync(AcademicMediumId);
+				var board = await GetRequiredService<IRepository<EducationBoard, Guid>>().GetAsync(medium.EducationBoardId);
+				var standard = await GetRequiredService<IRepository<Standard, Guid>>().GetAsync(StandardId);
+				var student = new Student(Guid.NewGuid(), TenantId, "Upload", null, "Student",
+					board.AcademicYearId, board.Id, medium.Id, standard.EducationMediumStageId,
+					StandardId, DivisionId, status: StudentLifeCycleStatusEnum.Admission);
+				student.ApproveAdmission();
+				await GetRequiredService<IRepository<Student, Guid>>().InsertAsync(student, autoSave: true);
+
+				var taskId = Guid.NewGuid();
+				var dueDate = DateTime.UtcNow.AddDays(2);
+				if (assignment)
+				{
+					var type = await GetRequiredService<AssignmentTypeManager>().CreateAsync(AcademicMediumId, "Upload assignment",
+						defaultMarks: 10, defaultEvaluationMethod: EvaluationMethod.Marks);
+					var task = new AssignmentEntity(taskId, StandardId, SubjectId, "Upload assignment", "Test", type.Id,
+						SubmissionType.FileUpload, 10, TenantId, board.AcademicYearId, educationBoardId: board.Id,
+						educationMediumId: medium.Id, educationMediumStageId: standard.EducationMediumStageId,
+						evaluationRequired: true, evaluationMethod: EvaluationMethod.Marks);
+					var schedule = new AssignmentDivisionSchedule(Guid.NewGuid(), task.Id, DivisionId, null, dueDate, TenantId);
+					schedule.Publish(DateTime.UtcNow);
+					task.AddDivisionSchedule(schedule);
+					task.ChangeStatus(AssignmentStatus.Published);
+					await GetRequiredService<IRepository<AssignmentEntity, Guid>>().InsertAsync(task, autoSave: true);
+				}
+				else
+				{
+					var type = await GetRequiredService<HomeworkTypeManager>().CreateAsync(AcademicMediumId, "Upload homework");
+					var task = new HomeworkAssignmentEntity(taskId, StandardId, SubjectId, "Upload homework", "Test", type.Id,
+						SubmissionType.FileUpload, TenantId, academicYearId: board.AcademicYearId, educationBoardId: board.Id,
+						educationMediumId: medium.Id, educationMediumStageId: standard.EducationMediumStageId);
+					var schedule = new HomeworkDivisionSchedule(Guid.NewGuid(), task.Id, DivisionId, null, dueDate, TenantId);
+					schedule.Publish(DateTime.UtcNow);
+					task.AddDivisionSchedule(schedule);
+					task.ChangeStatus(HomeworkStatus.Published);
+					await GetRequiredService<IRepository<HomeworkAssignmentEntity, Guid>>().InsertAsync(task, autoSave: true);
+				}
+				var studentId = student.Id;
+				var db = await GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+				db.ChangeTracker.Clear();
+				using var capture = new AcademicReportPerformance_Tests.ReportQueryCapture(db.Database.GetDbConnection());
+				var service = GetRequiredService<IStudentSubmissionAppService>();
+				var response = assignment
+					? await service.UploadAssignmentSubmissionAsync(new() { StudentId = studentId, AssignmentId = taskId }, "test.pdf", "Test.pdf")
+					: await service.UploadHomeworkSubmissionAsync(new() { StudentId = studentId, HomeworkId = taskId }, "test.pdf", "Test.pdf");
+				response.StudentId.ShouldBe(studentId);
+				response.ReferenceId.ShouldBe(taskId);
+				response.Status.ShouldBe(SubmissionStatus.Submitted);
+				var studentTable = db.Model.FindEntityType(typeof(Student))!.GetTableName()!;
+				var studentReads = capture.Reads.Where(read => read.Sql.Contains(studentTable, StringComparison.Ordinal)).ToList();
+				studentReads.ShouldNotBeEmpty();
+				studentReads.Select(read => read.Sql[..read.Sql.IndexOf("FROM", StringComparison.OrdinalIgnoreCase)])
+					.ShouldAllBe(select => !select.Contains("\"BankDetailId\"", StringComparison.Ordinal) &&
+						!select.Contains("\"FirstName\"", StringComparison.Ordinal));
+				db.ChangeTracker.Entries<Student>().ShouldBeEmpty();
+			}
+		});
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
 	public async Task Feedback_Roster_Should_Project_Approved_Students_Without_Hydrating_Their_Graphs(bool assignment)
 	{
 		await WithUnitOfWorkAsync(async () =>

@@ -151,7 +151,7 @@ public partial class ExamSeatAllocationAppService(
         return (total, allocated);
     }
 
-    private async Task<List<Student>> GetEligibleStudentsForPlanAsync(
+    private async Task<List<SeatingRosterStudent>> GetEligibleStudentsForPlanAsync(
         Exam exam, ExamSeatingPlan plan, List<ExamSeatingPlanSubject>? planSubjects = null)
     {
         planSubjects ??= await GetPlanSubjectsAsync(plan.Id);
@@ -166,25 +166,32 @@ public partial class ExamSeatAllocationAppService(
         if (divisionIds.Count == 0)
             divisionIds = exam.ExamDivisions.Select(d => d.DivisionId).ToHashSet();
 
-        var students = divisionIds.Count == 0
-            ? new List<Student>()
-            : await studentRepository.GetListAsync(s =>
-                s.Status == StudentLifeCycleStatusEnum.Enrolled && s.StandardId == exam.StandardId && s.DivisionId.HasValue && divisionIds.Contains(s.DivisionId.Value));
+        var students = await LoadEligibleRosterAsync(exam.StandardId, divisionIds);
         return await FilterSubjectWiseStudentsAsync(plan, students, planSubjects);
     }
 
-    private async Task<List<Student>> GetEligibleStudentsForExamAsync(Exam exam)
+    private async Task<List<SeatingRosterStudent>> GetEligibleStudentsForExamAsync(Exam exam)
     {
         var divisionIds = exam.ExamDivisions.Select(d => d.DivisionId).ToHashSet();
-        return divisionIds.Count == 0
-            ? new List<Student>()
-            : await studentRepository.GetListAsync(s =>
-                s.Status == StudentLifeCycleStatusEnum.Enrolled && s.StandardId == exam.StandardId && s.DivisionId.HasValue && divisionIds.Contains(s.DivisionId.Value));
+        return await LoadEligibleRosterAsync(exam.StandardId, divisionIds);
     }
 
-    private async Task<List<Student>> FilterSubjectWiseStudentsAsync(
+    private async Task<List<SeatingRosterStudent>> LoadEligibleRosterAsync(Guid standardId, HashSet<Guid> divisionIds)
+    {
+        if (divisionIds.Count == 0)
+            return [];
+
+        return await AsyncExecuter.ToListAsync((await studentRepository.GetQueryableAsync())
+            .Where(student => student.Status == StudentLifeCycleStatusEnum.Enrolled && student.StandardId == standardId &&
+                student.DivisionId.HasValue && divisionIds.Contains(student.DivisionId.Value))
+            .Select(student => new SeatingRosterStudent(student.Id, student.DivisionId, student.FirstName, student.LastName, student.RollNo)));
+    }
+
+    private sealed record SeatingRosterStudent(Guid Id, Guid? DivisionId, string? FirstName, string? LastName, int? RollNo);
+
+    private async Task<List<SeatingRosterStudent>> FilterSubjectWiseStudentsAsync(
         ExamSeatingPlan plan,
-        List<Student> candidates,
+        List<SeatingRosterStudent> candidates,
         List<ExamSeatingPlanSubject> planSubjects)
     {
         var excludedIds = ParseGuidCsv(plan.ExcludedStudentIdsCsv).ToHashSet();

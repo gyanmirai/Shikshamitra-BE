@@ -300,6 +300,13 @@ public partial class ExamSeatAllocationAppService
         var availableSubjects = await GetExamSubjectDtosAsync(exam);
         var availableByExamSubjectId = availableSubjects.ToDictionary(s => s.ExamSubjectId);
         var (total, allocated) = await ComputeCountsAsync(exam, plan.Id);
+        return ToScopeDto(exam, plan, planSubjects, availableByExamSubjectId, total, allocated);
+    }
+
+    private static SeatingPlanScopeDto ToScopeDto(Exam exam, ExamSeatingPlan plan,
+        IEnumerable<ExamSeatingPlanSubject> planSubjects,
+        IReadOnlyDictionary<Guid, SeatingPlanSubjectDto> availableByExamSubjectId, int total, int allocated)
+    {
         var status = ComputeStatus(total, allocated, plan.IsLocked, plan.Status == SeatingPlanStatus.Published);
 
         return new SeatingPlanScopeDto
@@ -329,16 +336,30 @@ public partial class ExamSeatAllocationAppService
             await EnsureDefaultPlanAsync(exam);
 
         var plans = await seatingPlanRepository.GetListAsync(p => p.ExamId == examId);
-        var items = new List<SeatingPlanScopeDto>();
-        foreach (var plan in plans.OrderBy(p => p.ScopeType).ThenBy(p => p.Name))
-        {
-            items.Add(await ToScopeDtoAsync(exam, plan));
-        }
+        var availableSubjects = await GetExamSubjectDtosAsync(exam);
+        var availableById = availableSubjects.ToDictionary(subject => subject.ExamSubjectId);
+        if (plans.Count == 0)
+            return new SeatingPlanScopeListResponseDto { ExamId = examId, AvailableSubjects = availableSubjects, Items = [] };
+
+        var planIds = plans.Select(plan => plan.Id).ToArray();
+        var subjects = await seatingPlanSubjectRepository.GetListAsync(subject => Enumerable.Contains(planIds, subject.SeatingPlanId));
+        var subjectsByPlan = subjects.ToLookup(subject => subject.SeatingPlanId);
+        var (students, selections) = await LoadSeatingRosterAsync(exam, subjects);
+        var allocations = await AsyncExecuter.ToListAsync((await seatAllocationRepository.GetQueryableAsync())
+            .Where(allocation => allocation.ExamId == examId && Enumerable.Contains(planIds, allocation.SeatingPlanId))
+            .GroupBy(allocation => allocation.SeatingPlanId)
+            .Select(group => new { PlanId = group.Key, Count = group.Count() }));
+        var allocationsByPlan = allocations.ToDictionary(row => row.PlanId, row => row.Count);
+        var items = plans.OrderBy(plan => plan.ScopeType).ThenBy(plan => plan.Name)
+            .Select(plan => ToScopeDto(exam, plan, subjectsByPlan[plan.Id], availableById,
+                GetEligibleStudentIds(exam, plan, subjectsByPlan[plan.Id], students, selections).Count,
+                allocationsByPlan.GetValueOrDefault(plan.Id)))
+            .ToList();
 
         return new SeatingPlanScopeListResponseDto
         {
             ExamId = examId,
-            AvailableSubjects = await GetExamSubjectDtosAsync(exam),
+            AvailableSubjects = availableSubjects,
             Items = items
         };
     }

@@ -143,7 +143,10 @@ public partial class ExamSeatAllocationAppService_Tests
 					{
 						SeatingPlanId = plans[0], RoomIds = roomIds, AllocationRulesJson = "{}", Rooms = rooms
 					});
-					return capture.Commands.Count(sql => sql.Contains("FROM \"AppStudents\"", StringComparison.Ordinal));
+					var rosterReads = capture.Commands.Where(sql => sql.Contains("FROM \"AppStudents\"", StringComparison.Ordinal)).ToList();
+					rosterReads.ShouldNotBeEmpty();
+					rosterReads.ShouldAllBe(sql => !sql.Contains("\"BankDetailId\"", StringComparison.Ordinal));
+					return rosterReads.Count;
 				}
 
 				var first = new SaveSeatingPlanBulkRoomDto

@@ -601,23 +601,21 @@ public class QuestionBankAppService(
     private async Task<Dictionary<Guid, int>> GetUsageCountsAsync(List<Guid> questionIds)
     {
         if (questionIds.Count == 0) return new Dictionary<Guid, int>();
-        var rows = await usageRepository.GetListAsync(x => questionIds.Contains(x.QuestionBankItemId));
-        var paperQuestionRows = await paperQuestionRepository.GetListAsync(x => questionIds.Contains(x.QuestionBankItemId));
-        return rows.Select(x => new { x.QuestionBankItemId, Source = $"{x.Source}:{x.SourceEntityId}" })
-            .Concat(paperQuestionRows.Select(x => new { x.QuestionBankItemId, Source = $"QuestionPaper:{x.QuestionPaperId}" }))
-            .GroupBy(x => x.QuestionBankItemId)
-            .ToDictionary(x => x.Key, x => x.Select(row => row.Source).Distinct().Count());
+        var logs = (await usageRepository.GetQueryableAsync())
+            .Where(log => questionIds.Contains(log.QuestionBankItemId))
+            .Select(log => new { Id = log.QuestionBankItemId, log.Source, log.SourceEntityId });
+        var papers = (await paperQuestionRepository.GetQueryableAsync())
+            .Where(paper => questionIds.Contains(paper.QuestionBankItemId))
+            .Select(paper => new { Id = paper.QuestionBankItemId, Source = QuestionUsageSource.QuestionPaper, SourceEntityId = paper.QuestionPaperId });
+        var logSources = await asyncExecuter.ToListAsync(logs.Distinct());
+        var paperSources = await asyncExecuter.ToListAsync(papers.Distinct());
+        return logSources.Union(paperSources)
+            .GroupBy(source => source.Id)
+            .ToDictionary(group => group.Key, group => group.Count());
     }
 
-    private async Task<int> GetQuestionUsageCountAsync(Guid questionId)
-    {
-        var rows = await usageRepository.GetListAsync(x => x.QuestionBankItemId == questionId);
-        var paperQuestionRows = await paperQuestionRepository.GetListAsync(x => x.QuestionBankItemId == questionId);
-        return rows.Select(x => $"{x.Source}:{x.SourceEntityId}")
-            .Concat(paperQuestionRows.Select(x => $"QuestionPaper:{x.QuestionPaperId}"))
-            .Distinct()
-            .Count();
-    }
+    private async Task<int> GetQuestionUsageCountAsync(Guid questionId) =>
+        (await GetUsageCountsAsync([questionId])).GetValueOrDefault(questionId);
 
     private async Task<HashSet<Guid>> GetPageDuplicateIdsAsync(IQueryable<QuestionBankItem> active, List<QuestionBankItem> items)
     {

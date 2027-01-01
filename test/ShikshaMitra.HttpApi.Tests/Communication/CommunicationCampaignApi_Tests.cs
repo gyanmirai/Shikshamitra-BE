@@ -5,6 +5,7 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -162,7 +163,7 @@ public class CommunicationCampaignApi_Tests : ShikshaMitraApiTestBase
 	public async Task Consent_Required_Provider_Should_Skip_Unconsented_Recipients_And_Record_Ledgers()
 	{
 		await CreateProviderAsync(CommunicationChannelType.Sms, consentRequired: true);
-		var destination = $"+91{Random.Shared.Next(700000000, 999999999)}";
+		var destination = $"+91{RandomNumberGenerator.GetInt32(700000000, 999999999)}";
 
 		var campaign = await CreateCampaignAsync(
 			"Notification",
@@ -909,7 +910,7 @@ public class CommunicationCampaignApi_Tests : ShikshaMitraApiTestBase
 				placement.DivisionId,
 				DateTimeOffset.UtcNow.AddYears(-10),
 				GenderEnum.Female,
-				primaryContactNo: $"+91{Random.Shared.Next(700000000, 999999999)}",
+				primaryContactNo: $"+91{RandomNumberGenerator.GetInt32(700000000, 999999999)}",
 				email: $"commparent{Guid.NewGuid():N}@example.test");
 			if (scheduleDate.HasValue)
 				student.ChangeStatus(StudentLifeCycleStatusEnum.Enrolled);

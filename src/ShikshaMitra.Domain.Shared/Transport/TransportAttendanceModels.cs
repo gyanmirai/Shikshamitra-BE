@@ -21,7 +21,7 @@ public sealed record TransportAttendanceStop(Guid Id, string Name, TimeOnly? Tim
 public sealed record TransportAttendanceRider(
 	Guid MemberId, string Name, string? ClassName, string? DivisionName, Guid BoardingStopId, Guid DropStopId,
 	DateTimeOffset? BoardedAt = null, DateTimeOffset? DroppedAt = null, string? DidNotRideReason = null,
-	DateTimeOffset? LastMarkedAt = null);
+	DateTimeOffset? LastMarkedAt = null, string? MemberCode = null);
 
 public sealed record TransportAttendanceEvent(
 	Guid UserId, DateTimeOffset RecordedAt, string Action, Guid? MemberId = null, Guid? StopId = null, string? Reason = null);

@@ -1,13 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
-using Volo.Abp.Application.Dtos;
 
 namespace ShikshaMitra.Transport;
 
 public interface ITransportApplicationAppService
 {
-	Task<PagedResultDto<TransportApplicationDto>> GetListAsync(TransportApplicationListRequestDto input);
+	Task<TransportApplicationListResultDto> GetListAsync(TransportApplicationListRequestDto input);
 	Task<TransportApplicationDto> GetAsync(Guid applicationId, Guid academicYearId);
 	Task<TransportApplicationDto> CreateAsync(Guid academicYearId, CreateUpdateTransportApplicationDto input);
 	Task<TransportApplicationDto> UpdateAsync(Guid applicationId, Guid academicYearId, CreateUpdateTransportApplicationDto input);

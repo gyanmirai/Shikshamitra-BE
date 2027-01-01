@@ -76,4 +76,11 @@ public class TransportRequestStudentIdentityReader(
 	{
 		internal string? AssignedClassName => StandardIsIntended ? null : StandardName;
 	}
+
+	internal static string? ResolveMemberCode(StudentIdentity? identity, string? savedCode)
+	{
+		if (!string.IsNullOrWhiteSpace(identity?.GrNumber)) return identity.GrNumber.Trim();
+		if (!string.IsNullOrWhiteSpace(savedCode)) return savedCode.Trim();
+		return string.IsNullOrWhiteSpace(identity?.ApplicationNumber) ? null : identity.ApplicationNumber.Trim();
+	}
 }

@@ -146,13 +146,9 @@ public partial class CommunicationAudienceResolver
 			if (recipient.RecipientType == "ParentGuardian")
 			{
 				var parentFields = new Dictionary<string, string>(fields);
-				var nameSuffix = $" of {fields["student_name"]})";
-				var suffixIndex = new[] { " (Father of ", " (Mother of ", " (Guardian" }
-					.Select(marker => recipient.DisplayName.LastIndexOf(marker, StringComparison.Ordinal)).Max();
-				var namedParent = suffixIndex >= 0 && recipient.DisplayName.EndsWith(nameSuffix, StringComparison.Ordinal);
-				parentFields["guardian_name"] = namedParent ? recipient.DisplayName[..suffixIndex] : recipient.DisplayName;
-				parentFields["guardian_relationship"] = namedParent
-					? recipient.DisplayName[(suffixIndex + 2)..^nameSuffix.Length] : "";
+				var presentation = RecipientPresentation.For(recipient);
+				parentFields["guardian_name"] = presentation.Name;
+				parentFields["guardian_relationship"] = presentation.Relationship ?? "";
 				fields = parentFields;
 			}
 			result.AnnouncementFields[recipient.Id] = fields;

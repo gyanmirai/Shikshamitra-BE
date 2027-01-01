@@ -101,7 +101,8 @@ public sealed class SchoolScheduleInboxDelivery(SchoolScheduleAccounts accounts,
 		};
 		return new(notice.Title, notice.Message ?? string.Empty, notice.ActionLink, notice.Start, notice.End,
 			person.Name, SchoolScheduleRecurrence.GetZone(notice.TimeZone ?? "Asia/Kolkata"), recipientType,
-			person.PortalStudentId ?? person.Id, person.Personalization, DocumentLinks: notice.DocumentLinks);
+			person.PortalStudentId ?? person.Id, person.Personalization, DocumentLinks: notice.DocumentLinks,
+			Recipient: RecipientPresentation.For(person));
 	}
 
 	internal static (string Title, string Body) Render(SchoolScheduleNotice notice, SchoolScheduleInvitee person,

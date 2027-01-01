@@ -109,6 +109,110 @@ public partial class NotificationSelfApi_Tests
 		Assert.False(create.IsSuccessStatusCode);
 	}
 
+	[Fact]
+	public async Task Family_suggestion_queue_filters_creation_period_and_feedback()
+	{
+		var sender = await CreatePersonalUserAsync();
+		var from = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
+		var to = from.AddDays(7);
+		var search = Guid.NewGuid().ToString("N");
+		var pendingId = Guid.NewGuid();
+		var answeredId = Guid.NewGuid();
+		using (var scope = Factory.Services.CreateScope())
+		{
+			var services = scope.ServiceProvider;
+			var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
+			using var uow = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			var db = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+			var pending = new FamilySuggestion(pendingId, tenantId, sender, "Fixture", null, null,
+				"School", search, "Pending at lower bound", "Private", from);
+			var answered = new FamilySuggestion(answeredId, tenantId, sender, "Fixture", null, null,
+				"School", search, "Answered inside period", "Private", from.AddDays(1));
+			answered.SendFeedback("Thank you.");
+			db.AddRange(pending, answered,
+				new FamilySuggestion(Guid.NewGuid(), tenantId, sender, "Fixture", null, null,
+					"School", search, "Before period", "Private", from.AddDays(-1)),
+				new FamilySuggestion(Guid.NewGuid(), tenantId, sender, "Fixture", null, null,
+					"School", search, "At exclusive upper bound", "Private", to));
+			await uow.CompleteAsync();
+		}
+
+		const string route = "/api/communication/suggestions/queue";
+		var offset = TimeSpan.FromMinutes(330);
+		var period = $"{route}?search={search}&createdFrom={Uri.EscapeDataString(from.ToOffset(offset).ToString("O"))}&createdTo={Uri.EscapeDataString(to.ToString("O"))}";
+		using var staff = CreateClientAs(Guid.Parse(TestAuthHandler.TestUserId));
+		var pendingResult = await staff.GetFromJsonAsync<PagedResultDto<FamilySuggestionDto>>($"{period}&hasFeedback=false&maxResultCount=1", JsonOptions);
+		Assert.Equal(1, pendingResult!.TotalCount);
+		Assert.Equal(pendingId, Assert.Single(pendingResult.Items).Id);
+		Assert.Null(pendingResult.Items[0].SenderName);
+		var answeredResult = await staff.GetFromJsonAsync<PagedResultDto<FamilySuggestionDto>>($"{period}&hasFeedback=true", JsonOptions);
+		Assert.Equal(1, answeredResult!.TotalCount);
+		Assert.Equal(answeredId, Assert.Single(answeredResult.Items).Id);
+		var countOnly = await staff.GetFromJsonAsync<PagedResultDto<FamilySuggestionDto>>($"{period}&includeItems=false", JsonOptions);
+		Assert.Equal(2, countOnly!.TotalCount);
+		Assert.Empty(countOnly.Items);
+		var unfiltered = await staff.GetFromJsonAsync<PagedResultDto<FamilySuggestionDto>>($"{route}?search={search}", JsonOptions);
+		Assert.Equal(4, unfiltered!.TotalCount);
+		using var reversed = await staff.GetAsync($"{route}?createdFrom={Uri.EscapeDataString(to.ToString("O"))}&createdTo={Uri.EscapeDataString(from.ToString("O"))}");
+		Assert.False(reversed.IsSuccessStatusCode);
+		using var family = CreateClientAs(sender);
+		using var denied = await family.GetAsync(period);
+		Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+	}
+
+	[Fact]
+	public async Task Appointment_worklist_filters_created_and_start_periods_before_status_counts()
+	{
+		var requester = await CreatePersonalUserAsync();
+		var student = await SeedLinkedStudentAsync(requester, "guardian", "mother");
+		var from = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
+		var to = from.AddDays(7);
+		var start = to.AddDays(1);
+		var search = Guid.NewGuid().ToString("N");
+		var pendingId = Guid.NewGuid();
+		using (var scope = Factory.Services.CreateScope())
+		{
+			var services = scope.ServiceProvider;
+			var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
+			using var uow = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			var db = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+			var teacher = await db.Set<Employee>().SingleAsync(x => x.UserId == Guid.Parse(TestAuthHandler.TestUserId) && x.TenantId == tenantId);
+			FamilyAppointment Appointment(Guid id, DateTimeOffset createdAt, DateTimeOffset startAt) =>
+				new(id, tenantId, student, requester, teacher.Id, teacher.EmployeeName, search, startAt, 20, createdAt);
+			var pending = Appointment(pendingId, from, start);
+			var approved = Appointment(Guid.NewGuid(), from.AddDays(1), start.AddHours(1));
+			approved.Decide("Approved", null, from.AddDays(1));
+			db.AddRange(pending, approved, Appointment(Guid.NewGuid(), to, start.AddHours(2)),
+				Appointment(Guid.NewGuid(), from.AddDays(1), start.AddDays(1)));
+			await uow.CompleteAsync();
+		}
+
+		const string route = "/api/communication/appointments/worklist";
+		var offset = TimeSpan.FromMinutes(330);
+		var period = $"{route}?search={search}&createdFrom={Uri.EscapeDataString(from.ToString("O"))}&createdTo={Uri.EscapeDataString(to.ToString("O"))}&startFrom={Uri.EscapeDataString(start.ToOffset(offset).ToString("O"))}&startTo={Uri.EscapeDataString(start.AddDays(1).ToString("O"))}";
+		using var staff = CreateClientAs(Guid.Parse(TestAuthHandler.TestUserId));
+		var worklist = await staff.GetFromJsonAsync<AppointmentWorklist>($"{period}&status=Pending&maxResultCount=1", JsonOptions);
+		Assert.Equal(1, worklist!.TotalCount);
+		Assert.Equal(1, worklist.Counts["Pending"]);
+		Assert.Equal(1, worklist.Counts["Approved"]);
+		Assert.Equal(pendingId, Assert.Single(worklist.Items).Id);
+		var countOnly = await staff.GetFromJsonAsync<AppointmentWorklist>($"{period}&status=Pending&includeItems=false", JsonOptions);
+		Assert.Empty(countOnly!.Items);
+		Assert.Equal(worklist.TotalCount, countOnly.TotalCount);
+		Assert.Equal(worklist.Counts.Count, countOnly.Counts.Count);
+		Assert.Equal(worklist.Counts["Pending"], countOnly.Counts["Pending"]);
+		Assert.Equal(worklist.Counts["Approved"], countOnly.Counts["Approved"]);
+		var unfiltered = await staff.GetFromJsonAsync<AppointmentWorklist>($"{route}?search={search}", JsonOptions);
+		Assert.Equal(3, unfiltered!.TotalCount);
+		using var reversed = await staff.GetAsync($"{route}?startFrom={Uri.EscapeDataString(to.ToString("O"))}&startTo={Uri.EscapeDataString(from.ToString("O"))}");
+		Assert.False(reversed.IsSuccessStatusCode);
+		using var family = CreateClientAs(requester);
+		using var denied = await family.GetAsync(period);
+		Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+	}
+
 	[Theory]
 	[InlineData("Approved", null)]
 	[InlineData("Declined", "Unavailable")]

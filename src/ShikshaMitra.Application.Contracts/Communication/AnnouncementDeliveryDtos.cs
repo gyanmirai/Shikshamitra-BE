@@ -15,6 +15,7 @@ public sealed class AnnouncementDeliveryRowDto
 {
 	public Guid Id { get; set; }
 	public string RecipientName { get; set; } = "";
+	public string? StudentName { get; set; }
 	public string RecipientType { get; set; } = "";
 	public string? GrNumber { get; set; }
 	public string? ClassName { get; set; }

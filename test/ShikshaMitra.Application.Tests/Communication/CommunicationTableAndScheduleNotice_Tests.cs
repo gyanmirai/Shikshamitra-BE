@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -195,8 +196,49 @@ public class CommunicationTableAndScheduleNotice_Tests
 			var expected = person.PortalAccountType == "student" ? ("Class 7", "Attend the meeting. Class 7 A")
 				: ("Class 9", "Attend the meeting. Class 9 B");
 			Assert.Equal(expected, SchoolScheduleInboxDelivery.Render(notice, person));
-			Assert.Equal(expected, SchoolScheduleEmailDelivery.Render(notice, person));
+			Assert.Equal((expected.Item1, $"Dear {person.Name},\n\n{expected.Item2}"), SchoolScheduleEmailDelivery.Render(notice, person));
 		}
+	}
+
+	[Fact]
+	public void Guardian_email_uses_clean_name_separate_student_context_and_safe_file_links()
+	{
+		const string links = "Agenda & notes.pdf: https://school.example/api/communication/documents?file=agenda.pdf\n" +
+			"<sports>.png: https://school.example/api/communication/documents?file=sports.png";
+		var values = new AnnouncementFormatValues("Sports", "Bring a kit.\nSecond line.", null, null, null,
+			"Rajeshbhai (Father of Keyur Siddhapura)", TimeZoneInfo.Utc, "ParentGuardian",
+			Personalization: new Dictionary<string, string> { ["student_name"] = "Keyur Siddhapura", ["student_class"] = "Std 8", ["student_division"] = "8-A" },
+			DocumentLinks: links);
+		var legacy = new AnnouncementChannelFormatDto { Channel = CommunicationChannelType.Email,
+			Body = "Hello {{recipient_name}},\n\n{{message}}\n\n{{document_link}}" };
+		var result = AnnouncementFormatRenderer.Render(CommunicationChannelType.Email, legacy, values, false, true);
+		Assert.Empty(result.Errors);
+		Assert.StartsWith("Dear Rajeshbhai,\n\nRegarding: Keyur Siddhapura, Std 8-A\n\nBring a kit.\nSecond line.", result.Body);
+		Assert.DoesNotContain("Father of", result.Body);
+		var html = AnnouncementFormatRenderer.EmailHtml(result.Body, links);
+		Assert.Contains("<strong>Attachments</strong>", html);
+		Assert.Contains("href=\"https://school.example/api/communication/documents?file=agenda.pdf\">Agenda &amp; notes.pdf</a>", html);
+		Assert.Contains("&lt;sports&gt;.png</a>", html);
+		Assert.DoesNotContain(".pdf: https://", html);
+		Assert.DoesNotContain("<sports>", html);
+	}
+
+	[Theory]
+	[InlineData("Invited")]
+	[InlineData("Updated")]
+	[InlineData("Reminder")]
+	[InlineData("Cancelled")]
+	public void Schedule_guardian_email_uses_same_clean_greeting(string action)
+	{
+		var now = DateTimeOffset.UtcNow;
+		var notice = new SchoolScheduleNotice(action, "Sports", null, now, now, now.AddDays(1), null,
+			[CommunicationChannelType.Email], Message: "Bring a kit.");
+		var person = new SchoolScheduleInvitee(Guid.NewGuid(), null, "Father of Keyur Siddhapura", false, Guid.NewGuid(), "guardian");
+		var result = SchoolScheduleEmailDelivery.Render(notice, person);
+		Assert.StartsWith("Dear Parent/Guardian,\n\nRegarding: Keyur Siddhapura\n\n", result.Body);
+		Assert.DoesNotContain("Father of", result.Body);
+		var privateResult = SchoolScheduleEmailDelivery.Render(notice with { Private = true }, person);
+		Assert.DoesNotContain("Keyur Siddhapura", privateResult.Body);
 	}
 
 	[Theory]

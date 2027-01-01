@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Logging;
@@ -31,7 +32,7 @@ public partial class CommunicationAppService
 	{
 		if (campaign.TenantId is not Guid tenantId) throw new BusinessException("Communication:AnnouncementAudienceUnreachable");
 		attempt.SetProperty(AnnouncementEmailPayloadProperty, Serialize(new AnnouncementEmailDeliveryArgs(tenantId,
-			campaign.Id, attempt.Id, request.Subject, request.Body, request.LinkUrl, request.LanguageCode, includeDocuments, CurrentUser.Id)));
+			campaign.Id, attempt.Id, request.Subject, request.Body, request.LinkUrl, request.LanguageCode, includeDocuments, CurrentUser.Id, request.HtmlBody)));
 		deliveries.Add(new AnnouncementEmailDeliveryReference(tenantId, campaign.Id, attempt.Id, attempt.AttemptNumber));
 		return new CommunicationSendResult { Status = CommunicationDeliveryStatus.Queued, EstimatedCost = 0 };
 	}
@@ -64,8 +65,8 @@ public partial class CommunicationAppService
 				// A recovered job cannot prove whether a previously claimed SMTP send was accepted.
 				if (attempt.ErrorCode == AnnouncementEmailInProgress)
 				{
-					if (DateTimeOffset.TryParseExact(attempt.GetProperty<string>(AnnouncementEmailClaimUntilProperty), "O",
-						CultureInfo.InvariantCulture, DateTimeStyles.None, out var claimUntil) && claimUntil > DateTimeOffset.UtcNow)
+					if (ReadAnnouncementEmailTimestamp(attempt, AnnouncementEmailClaimUntilProperty) is { } claimUntil &&
+						claimUntil > DateTimeOffset.UtcNow)
 						throw new InvalidOperationException("Announcement email delivery is already claimed. Retry after the claim expires.");
 
 					attempt.Status = CommunicationDeliveryStatus.UnknownAcceptance;
@@ -105,11 +106,11 @@ public partial class CommunicationAppService
 			}
 			args = payload;
 			var now = DateTimeOffset.UtcNow;
-			var automaticRetry = DateTimeOffset.TryParseExact(attempt.GetProperty<string>(AnnouncementEmailRetryAtProperty),
-				"O", CultureInfo.InvariantCulture, DateTimeStyles.None, out var retryAt);
+			var automaticRetry = attempt.ExtraProperties.ContainsKey(AnnouncementEmailRetryAtProperty);
 			if (automaticRetry)
 			{
-				if (campaign.DueAt <= now || !campaign.DueAt.HasValue)
+				var retryAt = ReadAnnouncementEmailTimestamp(attempt, AnnouncementEmailRetryAtProperty);
+				if (!retryAt.HasValue || campaign.DueAt <= now || !campaign.DueAt.HasValue)
 				{
 					// The provider's previous rejection remains the useful failure reason.
 					attempt.Status = CommunicationDeliveryStatus.Failed;
@@ -120,9 +121,9 @@ public partial class CommunicationAppService
 					await unit.CompleteAsync();
 					return;
 				}
-				if (retryAt > now)
+				if (retryAt.Value > now)
 				{
-					await EnqueueAnnouncementEmailRetryAsync(reference, retryAt - now);
+					await EnqueueAnnouncementEmailRetryAsync(reference, retryAt.Value - now);
 					await unit.CompleteAsync();
 					return;
 				}
@@ -142,11 +143,27 @@ public partial class CommunicationAppService
 				? Deserialize(campaign.AttachmentsJson, new List<CommunicationAttachmentDto>()) : [];
 			try
 			{
+				var body = args.Body;
+				if (args.HtmlBody == null && attempt.RecipientSnapshotId is { } recipientId &&
+					await _recipientSnapshotRepository.FindAsync(recipientId) is { } recipient && recipient.CampaignId == campaign.Id)
+				{
+					var presentation = RecipientPresentation.For(recipient);
+					foreach (var greeting in new[] { $"Hello {recipient.DisplayName},", $"Dear {recipient.DisplayName}," })
+						if (body.StartsWith(greeting, StringComparison.Ordinal)) { body = body[greeting.Length..].TrimStart(); break; }
+					var regarding = recipient.RecipientType == "ParentGuardian" ? presentation.Regarding(new Dictionary<string, string>
+					{
+						["student_class"] = recipient.GetProperty<string>("AnnouncementClass") ?? "",
+						["student_division"] = recipient.GetProperty<string>("AnnouncementDivision") ?? ""
+					}) : "";
+					body = $"Dear {presentation.Name},\n\n" + (regarding.Length > 0 ? regarding + "\n\n" : "") + body;
+				}
+				if (args.HtmlBody == null && !string.IsNullOrWhiteSpace(args.LinkUrl)) body += "\n\n" + args.LinkUrl;
 				request = new CommunicationSendRequest
 				{
 					CampaignId = campaign.Id, RecipientSnapshotId = attempt.RecipientSnapshotId,
 					Channel = CommunicationChannelType.Email, ProviderName = attempt.ProviderName ?? "SMTP",
-					Destination = attempt.Destination, Subject = args.Subject, Body = args.Body, LinkUrl = args.LinkUrl,
+					Destination = attempt.Destination, Subject = args.Subject, Body = body, LinkUrl = args.LinkUrl,
+					HtmlBody = args.HtmlBody ?? AnnouncementFormatRenderer.EmailHtml(body, AnnouncementDocumentLinks(documents)),
 					Attachments = await LoadAnnouncementEmailDocumentsAsync(documents),
 					AnnouncementDueAt = automaticRetry && campaign.DueAt < now.AddMinutes(5)
 						? campaign.DueAt : now.AddMinutes(5),
@@ -225,6 +242,22 @@ public partial class CommunicationAppService
 					reference.TenantId, reference.AnnouncementId, reference.AttemptId, reference.AttemptNumber,
 					result.ErrorCode, retryDelay.HasValue);
 		}
+	}
+
+	private static DateTimeOffset? ReadAnnouncementEmailTimestamp(DeliveryAttempt attempt, string property)
+	{
+		if (!attempt.ExtraProperties.TryGetValue(property, out var value)) return null;
+		// ABP may deserialize an ISO timestamp in ExtraProperties as a date object.
+		return value switch
+		{
+			DateTimeOffset timestamp => timestamp,
+			DateTime timestamp => new DateTimeOffset(timestamp.Kind == DateTimeKind.Unspecified
+				? DateTime.SpecifyKind(timestamp, DateTimeKind.Utc) : timestamp),
+			string timestamp when DateTimeOffset.TryParseExact(timestamp, "O", CultureInfo.InvariantCulture,
+				DateTimeStyles.None, out var parsed) => parsed,
+			JsonElement { ValueKind: JsonValueKind.String } element when element.TryGetDateTimeOffset(out var parsed) => parsed,
+			_ => null
+		};
 	}
 
 	private async Task EnqueueAnnouncementEmailRetryAsync(AnnouncementEmailDeliveryReference reference, TimeSpan delay)

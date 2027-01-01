@@ -285,9 +285,10 @@ public class CommunicationDashboardController(ICommunicationAppService appServic
 	}
 
 	[HttpGet("delivery-performance")]
-	public Task<CommunicationDeliveryPerformanceDto> GetDeliveryPerformanceAsync([FromQuery] Guid academicYearId)
+	public Task<CommunicationDeliveryPerformanceDto> GetDeliveryPerformanceAsync([FromQuery] Guid academicYearId,
+		[FromQuery] DateOnly? fromDate = null, [FromQuery] DateOnly? toDate = null)
 	{
-		return appService.GetDeliveryPerformanceAsync(academicYearId);
+		return appService.GetDeliveryPerformanceAsync(academicYearId, fromDate, toDate);
 	}
 }
 
@@ -446,6 +447,11 @@ public class NotificationTemplatesController(ICommunicationAppService appService
 [Route("api/announcements")]
 public class AnnouncementsController(ICommunicationAppService appService) : AbpControllerBase
 {
+	[HttpGet("dashboard")]
+	public Task<AnnouncementDashboardDto> GetDashboardAsync([FromQuery] Guid academicYearId,
+		[FromQuery] DateOnly? fromDate = null, [FromQuery] DateOnly? toDate = null)
+		=> appService.GetAnnouncementDashboardAsync(academicYearId, fromDate, toDate);
+
 	[HttpGet("{id}/deliveries")]
 	public Task<AnnouncementDeliveryListResult> GetDeliveriesAsync(Guid id, [FromQuery] AnnouncementDeliveryListRequest input)
 		=> appService.GetAnnouncementDeliveriesAsync(id, input);

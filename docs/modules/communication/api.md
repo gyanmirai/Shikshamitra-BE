@@ -61,7 +61,7 @@ The opt-in `All_four_guardian_events_create_one_inbox_item_and_send_to_two_stagi
 | POST /suggestions | Submit `studentId`, scope, title, description, visibility, optional requestId. Class scope resolves the current placement. |
 | GET /suggestions/me | Paged personal submissions. |
 | GET /suggestions/me/{id} | Personal submission detail. |
-| GET /suggestions/queue | Active school staff or administrator with `Communication.FamilySuggestions.View`; school-wide queue with anonymous private projection and optional boardId, mediumId, classId, divisionId, scope and search filters. |
+| GET /suggestions/queue | Active school staff or administrator with `Communication.FamilySuggestions.View`. School-wide queue with anonymous private projection and optional boardId, mediumId, classId, divisionId, scope, search, `createdFrom`, `createdTo` and `hasFeedback` filters. Set `includeItems=false` to return the filtered total with an empty item list. |
 | GET /suggestions/queue/{id} | Authorized staff detail with the same projection. |
 | POST /suggestions/queue/{id}/feedback | Requires suggestion View and Add permissions. Sends one private feedback message (up to 4000 characters) to the original sender's personal inbox and stores it on the suggestion. Replaying the same message is idempotent. |
 | GET /appointments/teachers | Select a linked student and receive eligible assigned teacher candidates. |
@@ -69,7 +69,7 @@ The opt-in `All_four_guardian_events_create_one_inbox_item_and_send_to_two_stagi
 | GET /appointments/me | Paged parent-owned requests for currently linked children. |
 | GET /appointments/me/{id} | Parent-owned appointment detail. |
 | POST /appointments/{id}/cancel | Cancel an owned pending request. |
-| GET /appointments/worklist | Authorized staff with Appointment View permission and student scope; boardId, mediumId, classId, divisionId, status, search and paging; returns status counts. |
+| GET /appointments/worklist | Authorized staff with Appointment View permission and student scope. Filters include boardId, mediumId, classId, divisionId, status, search, `createdFrom`, `createdTo`, `startFrom` and `startTo`. Status counts describe the filtered worklist. Set `includeItems=false` to return the filtered total and status counts with an empty item list. |
 | POST /appointments/worklist/{id}/decision | Appointment View and Approve permissions plus student scope; Approved or Declined with optional note (up to 1000 characters). |
 | GET /appointments/assigned | Teacher's assigned requests. |
 | GET /appointments/assigned/{id} | Assigned teacher detail. |
@@ -93,6 +93,10 @@ The disconnected client receives no count.
 Independent cancellations, authorization failures and other errors keep their usual handling.
 
 Suggestion and appointment list routes use `skipCount` and `maxResultCount` (1–100) and return `items` and `totalCount`.
+Staff worklist date filters accept ISO 8601 instants with an offset.
+`createdFrom` and `startFrom` are inclusive, while `createdTo` and `startTo` are exclusive.
+Reversed ranges return the family communication invalid-request error.
+The optional `hasFeedback` filter matches whether a staff message is stored on the suggestion.
 Suggestion history and queue rows include the optional `feedback` text. The notification inbox category for feedback is `Communication.SuggestionFeedback`. Private submissions remain anonymous to staff.
 Appointment startAt is a DateTimeOffset-compatible ISO 8601 value and durationMinutes is positive, up to 120.
 Family schedule list returns `items`; item status is Upcoming, Ongoing, Past, or Cancelled, with response and canRespond for the parent.
@@ -122,11 +126,18 @@ The personal inbox contract is in `src/ShikshaMitra.Application.Contracts/Commun
 
 | Method and path | Contract |
 |---|---|
+| GET /api/communication/dashboard/delivery-performance | Requires `academicYearId`, Dashboard View and academic-year-wide access. Returns aggregate attempts and outcomes by school-local day and channel for the activity period. |
+| GET /api/announcements/dashboard | Requires `academicYearId`, Dashboard View and Announcement View. Returns school-local published-day counts and up to five recent published notices within the activity period, limited to the selected year and authorized announcement scope. Today's published and upcoming scheduled counts and the current draft count are independent of the selected activity period. `receipts` counts distinct in-app notice/account pairs with read and acknowledgement timestamps for fully accessible notices published within the period. It is null when notices in the period are visible only through partial audience access. |
 | GET /api/announcements/worklist | Lifecycle counts and per-row sendingCount, sentCount and announcementFailedCount. hasCompletedSending indicates pending delivery in Completed across the current criteria. |
 | GET /api/announcements/{id}/deliveries | academicYearId, status (Sending, Sent or Failed), search, skipCount and maxResultCount. Returns recipient-channel rows and retryableCount before search. Requires Announcement View and full audience scope. |
 | POST /api/announcements/{id}/deliveries/retry | academicYearId and optional attemptId in the body; omitted attemptId retries all eligible failed deliveries. Requires Announcement View and Send and full audience scope. Returns the number processed. |
 
 Delivery counts are per persisted channel delivery record. Unknown provider acceptance counts as failed but is ineligible for retry. The server revalidates recipient and channel eligibility and serializes retries with publication.
+
+The dashboard delivery-performance and announcements activity endpoints accept optional `fromDate` and `toDate` (`yyyy-MM-dd`) in school-local calendar dates.
+Omit both values for the seven-day period ending today.
+When provided, both values are required, the period must be chronological and is inclusive up to 93 calendar days; unrepresentable end boundaries and extrema are rejected.
+Both responses return the applied activity dates and school time zone.
 
 ## Audience group conditions
 

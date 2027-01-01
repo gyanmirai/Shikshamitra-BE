@@ -5,6 +5,7 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -162,7 +163,7 @@ public class CommunicationCampaignApi_Tests : ShikshaMitraApiTestBase
 	public async Task Consent_Required_Provider_Should_Skip_Unconsented_Recipients_And_Record_Ledgers()
 	{
 		await CreateProviderAsync(CommunicationChannelType.Sms, consentRequired: true);
-		var destination = $"+91{Random.Shared.Next(700000000, 999999999)}";
+		var destination = $"+91{RandomNumberGenerator.GetInt32(700000000, 999999999)}";
 
 		var campaign = await CreateCampaignAsync(
 			"Notification",
@@ -801,7 +802,7 @@ public class CommunicationCampaignApi_Tests : ShikshaMitraApiTestBase
 			attempts.Single(row => row.Channel == CommunicationChannelType.Email).Complete("Failed", "Rejected");
 			var secondFailure = new SchoolScheduleDirectDelivery
 			{
-				Person = new(Guid.NewGuid(), null, "Second synthetic recipient", false),
+				Person = new(Guid.NewGuid(), null, "Synthetic Parent (Mother of Synthetic Child)", false, PortalAccountType: "guardian"),
 				Channel = CommunicationChannelType.InApp
 			};
 			secondFailure.Complete("Failed", "No eligible In-App account");
@@ -836,6 +837,11 @@ public class CommunicationCampaignApi_Tests : ShikshaMitraApiTestBase
 		Assert.Equal(3, details!.TotalCount);
 		Assert.Equal(2, details.RetryableCount);
 		Assert.All(details.Items, failed => Assert.Equal("Invited", failed.NotificationType));
+		var guardian = Assert.Single(details.Items.Where(failed => failed.RecipientType == "ParentGuardian"));
+		Assert.Equal("Synthetic Parent", guardian.RecipientName);
+		Assert.Equal("Synthetic Child", guardian.StudentName);
+		var childSearch = await Client.GetFromJsonAsync<SchoolScheduleDeliveryList>($"{schedules}/{id}/deliveries?academicYearId={yearId}&occurrenceKey={nextKey}&status=Failed&search=Synthetic%20Child", JsonOptions);
+		Assert.Equal(guardian.Id, Assert.Single(childSearch!.Items).Id);
 		var individual = details.Items.Single(failed => failed.RecipientName == "Organizer");
 		var retryUrl = $"{schedules}/{id}/deliveries/retry";
 		using var individualResponse = await Client.PostAsJsonAsync(retryUrl, new SchoolScheduleDeliveryRetry(yearId, nextKey, individual.Id), JsonOptions);
@@ -904,7 +910,7 @@ public class CommunicationCampaignApi_Tests : ShikshaMitraApiTestBase
 				placement.DivisionId,
 				DateTimeOffset.UtcNow.AddYears(-10),
 				GenderEnum.Female,
-				primaryContactNo: $"+91{Random.Shared.Next(700000000, 999999999)}",
+				primaryContactNo: $"+91{RandomNumberGenerator.GetInt32(700000000, 999999999)}",
 				email: $"commparent{Guid.NewGuid():N}@example.test");
 			if (scheduleDate.HasValue)
 				student.ChangeStatus(StudentLifeCycleStatusEnum.Enrolled);

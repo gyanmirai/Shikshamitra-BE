@@ -628,7 +628,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 			throw new BusinessException("Communication:ProviderMissing");
 		var emailDocuments = announcementEmail
 			? Deserialize(campaign.AttachmentsJson, new List<CommunicationAttachmentDto>()) : [];
-		var formatValues = formats == null && !useInbox ? null : new AnnouncementFormatValues(campaign.Title,
+		var formatValues = formats == null && !useInbox && !announcementEmail ? null : new AnnouncementFormatValues(campaign.Title,
 			AnnouncementFormatRenderer.PlainMessage(campaign.Body), NormalizeAnnouncementLink(campaign.LinkUrl), campaign.ScheduledAt,
 			campaign.DueAt, "Aarav Shah", AnnouncementSchoolTimeZone, Personalization: AnnouncementFormatRenderer.ValidationFields,
 			HasDocuments: emailDocuments.Count > 0, DocumentLinks: AnnouncementDocumentLinks(emailDocuments));
@@ -643,7 +643,8 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 				throw new UserFriendlyException($"Announcement delivery is unavailable for {string.Join(", ", unavailable.Select(NotificationChannelLabel))}.",
 					code: "Communication:AnnouncementDeliveryUnavailable");
 			if (formatValues != null)
-				ValidateRenderedAnnouncementFormats(formats == null ? [CommunicationChannelType.InApp] : channels,
+				ValidateRenderedAnnouncementFormats(formats == null ? channels.Where(channel =>
+					channel == CommunicationChannelType.InApp && useInbox || channel == CommunicationChannelType.Email && announcementEmail) : channels,
 					formats ?? [], formatValues, requireContent: true);
 		}
 
@@ -725,12 +726,13 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 				}
 				else
 				{
-					var rendered = formatValues == null || formats == null && !deliverToInbox ? null : AnnouncementFormatRenderer.Render(channel,
+					var rendered = formatValues == null || formats == null && !deliverToInbox && !(announcementEmail && channel == CommunicationChannelType.Email) ? null : AnnouncementFormatRenderer.Render(channel,
 						formats?.Find(format => format.Channel == channel), formatValues with
 						{
 							RecipientName = recipient.DisplayName,
 							RecipientType = recipient.RecipientType,
 							RecipientId = recipient.RecipientId,
+							Recipient = RecipientPresentation.For(recipient),
 							Personalization = resolution.AnnouncementFields.GetValueOrDefault(recipient.Id)
 						},
 						preview: false, requireContent: true);
@@ -750,12 +752,15 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 						Channel = channel,
 						ProviderName = providerName,
 						Destination = attempt.Destination,
-						Subject = rendered == null
+						Subject = rendered == null || formats == null && announcementEmail && channel == CommunicationChannelType.Email
 							? campaign.Subject ?? (announcementEmail && channel == CommunicationChannelType.Email ? campaign.Title : null)
 							: rendered.Subject,
 						Body = rendered?.Body ?? (announcementEmail && channel == CommunicationChannelType.Email
 							? AnnouncementFormatRenderer.AppendDocumentLinks(campaign.Body, AnnouncementDocumentLinks(emailDocuments)) : campaign.Body),
-						HtmlBody = campaign.SourceEntityType == ParentRegistrationSource && privateLink != null &&
+						HtmlBody = announcementEmail && channel == CommunicationChannelType.Email && rendered != null
+							? AnnouncementFormatRenderer.EmailHtml(formats == null && formatValues?.Link is { Length: > 0 } link
+								? rendered.Body + "\n\n" + link : rendered.Body, formatValues?.DocumentLinks)
+							: campaign.SourceEntityType == ParentRegistrationSource && privateLink != null &&
 							string.Equals(providerName.Trim(), "SMTP", StringComparison.OrdinalIgnoreCase)
 							? ParentRegistrationEmailContent.Html(recipient.DisplayName, campaign.SourceReference, privateLink) : null,
 						LinkUrl = rendered == null ? privateLink ?? campaign.LinkUrl : null,

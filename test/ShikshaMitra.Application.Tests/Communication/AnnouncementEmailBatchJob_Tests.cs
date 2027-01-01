@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using ShikshaMitra.Application.Communication;
@@ -10,6 +11,20 @@ namespace ShikshaMitra.CommunicationTests;
 
 public class AnnouncementEmailBatchJob_Tests
 {
+	[Fact]
+	public void Queued_email_html_round_trips_and_legacy_payloads_still_deserialize()
+	{
+		var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+		var payload = new AnnouncementEmailDeliveryArgs(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "Notice", "Dear Parent,",
+			null, "en", true, HtmlBody: "<p>Dear Parent,</p>");
+		JsonSerializer.Deserialize<AnnouncementEmailDeliveryArgs>(JsonSerializer.Serialize(payload, options), options).ShouldBe(payload);
+		var legacy = JsonSerializer.Serialize(new { payload.TenantId, payload.AnnouncementId, payload.AttemptId, payload.Subject,
+			payload.Body, payload.LinkUrl, payload.LanguageCode, payload.IncludeDocuments }, options);
+		var result = JsonSerializer.Deserialize<AnnouncementEmailDeliveryArgs>(legacy, options);
+		result.ShouldNotBeNull().HtmlBody.ShouldBeNull();
+		result.Body.ShouldBe(payload.Body);
+	}
+
 	[Fact]
 	public void Queue_partitions_delivery_references_into_batches_of_twenty()
 	{

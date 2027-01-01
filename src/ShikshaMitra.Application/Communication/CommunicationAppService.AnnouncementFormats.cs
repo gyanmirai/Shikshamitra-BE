@@ -26,7 +26,7 @@ public partial class CommunicationAppService
 				name.Any(character => character is '/' or '\\' or '?' or '#' || char.IsControl(character))) continue;
 			var link = AnnouncementFormatRenderer.AbsoluteDocumentLink(configuration["App:ClientUrl"],
 				$"/api/communication/documents?file={Uri.EscapeDataString(name)}");
-			if (link != null) links.Add($"{file.Name}: {link}");
+			if (link != null) links.Add(AnnouncementFormatRenderer.DocumentLine(file.Name, link));
 		}
 		return string.Join("\n", links);
 	}

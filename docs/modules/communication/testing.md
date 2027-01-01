@@ -48,9 +48,12 @@ dotnet test test/ShikshaMitra.Domain.Tests/ShikshaMitra.Domain.Tests.csproj --fi
 dotnet test test/ShikshaMitra.HttpApi.Tests/ShikshaMitra.HttpApi.Tests.csproj --filter 'FullyQualifiedName~Family_suggestion_history|FullyQualifiedName~Student_cannot_create_appointment|FullyQualifiedName~Family_schedule_responses|FullyQualifiedName~Designated_teacher_decision'
 dotnet test test/ShikshaMitra.HttpApi.Tests/ShikshaMitra.HttpApi.Tests.csproj --filter FullyQualifiedName~SchoolScheduleCalendarApi_Tests
 dotnet test test/ShikshaMitra.HttpApi.Tests/ShikshaMitra.HttpApi.Tests.csproj --filter 'FullyQualifiedName~Parent_And_Student_Keep_Independent_Announcement_Receipts_And_History|FullyQualifiedName~Published_InApp_Announcement_Is_Acknowledgable_Only_In_The_Recipients_Inbox|FullyQualifiedName~Direct_announcement_priorities_and_registered_categories_are_projected_for_owned_inbox_items'
+dotnet test test/ShikshaMitra.HttpApi.Tests/ShikshaMitra.HttpApi.Tests.csproj --filter 'FullyQualifiedName~AnnouncementDashboardApi_Tests|FullyQualifiedName~Family_suggestion_queue_filters_creation_period_and_feedback|FullyQualifiedName~Appointment_worklist_filters_created_and_start_periods_before_status_counts' --logger 'console;verbosity=detailed'
 powershell -ExecutionPolicy Bypass -File scripts/docs/validate-docs.ps1 -Module communication
 git diff --check
 ```
+
+The dashboard integration tests use the isolated in-memory SQLite API fixture. Cold startup includes EF model creation and the complete demo-school seed, which can take several minutes before the first assertion. Use detailed console logging to observe startup progress before diagnosing a stalled test. The running local application and its database are independent of this fixture.
 
 Acceptance covers personal and cross-tenant suggestion reads, anonymous staff projections, assigned teacher checks, final appointment transitions and parent-only notifications.
 Verify linked siblings have independent parent responses, students cannot RSVP, uninvited children cannot view or respond, and old web schedule behavior is compatible.

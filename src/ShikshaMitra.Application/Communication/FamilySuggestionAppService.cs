@@ -87,7 +87,12 @@ public class FamilySuggestionAppService(
 	public virtual async Task<PagedResultDto<FamilySuggestionDto>> GetQueueAsync(FamilySuggestionQueueInput input)
 	{
 		await RequireStaffAsync();
+		var (createdFrom, createdTo) = FamilyCommunicationPaging.NormalizeRange(input.CreatedFrom, input.CreatedTo);
 		var query = (await suggestions.GetQueryableAsync()).Where(x => x.TenantId == CurrentTenant.Id);
+		if (createdFrom.HasValue) query = query.Where(x => x.CreatedAt >= createdFrom.Value);
+		if (createdTo.HasValue) query = query.Where(x => x.CreatedAt < createdTo.Value);
+		if (input.HasFeedback.HasValue)
+			query = input.HasFeedback.Value ? query.Where(x => x.Feedback != null) : query.Where(x => x.Feedback == null);
 		if (input.BoardId.HasValue || input.MediumId.HasValue)
 		{
 			var classes = (await standards.GetQueryableAsync()).Where(x => x.TenantId == CurrentTenant.Id);
@@ -110,7 +115,7 @@ public class FamilySuggestionAppService(
 				(x.Visibility == "Private" && matchesAnonymous) ||
 				(x.Feedback != null && x.Feedback.ToLower().Contains(search)));
 		}
-		return await PageAsync(query, input.SkipCount, input.MaxResultCount, true);
+		return await PageAsync(query, input.SkipCount, input.MaxResultCount, true, input.IncludeItems);
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Communication.FamilySuggestions.View)]
@@ -158,10 +163,11 @@ public class FamilySuggestionAppService(
 	}
 
 	private async Task<PagedResultDto<FamilySuggestionDto>> PageAsync(IQueryable<FamilySuggestion> query,
-		int skipCount, int maxResultCount, bool staff)
+		int skipCount, int maxResultCount, bool staff, bool includeItems = true)
 	{
 		FamilyCommunicationPaging.Validate(skipCount, maxResultCount);
 		var total = await AsyncExecuter.LongCountAsync(query);
+		if (!includeItems) return new(total, []);
 		var items = await AsyncExecuter.ToListAsync(query.OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.Id)
 			.Skip(skipCount).Take(maxResultCount));
 		return new(total, items.Select(x => Map(x, staff)).ToList());
@@ -178,6 +184,13 @@ internal static class FamilyCommunicationPaging
 	{
 		if (skipCount < 0 || maxResultCount is < 1 or > 100)
 			throw new BusinessException(FamilyCommunicationErrorCodes.InvalidRequest);
+	}
+
+	internal static (DateTimeOffset? From, DateTimeOffset? To) NormalizeRange(DateTimeOffset? from, DateTimeOffset? to)
+	{
+		if (from > to)
+			throw new BusinessException(FamilyCommunicationErrorCodes.InvalidRequest);
+		return (from?.ToUniversalTime(), to?.ToUniversalTime());
 	}
 }
 

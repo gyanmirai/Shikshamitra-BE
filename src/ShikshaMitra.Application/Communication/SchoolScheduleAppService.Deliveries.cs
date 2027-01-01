@@ -84,9 +84,11 @@ public partial class SchoolScheduleAppService
 					var expired = !active && delivery.Status == "Sending";
 					var status = staleClaim || expired ? "Failed" : delivery.Status;
 					var reason = staleClaim ? "Email acceptance could not be confirmed." : expired ? "Notification expired or was superseded." : delivery.FailureReason;
-					rows.Add(new(new(delivery.Id, delivery.Person.Name, AudienceType(delivery.Person), delivery.Channel, notice.Action,
+					var presentation = RecipientPresentation.For(delivery.Person);
+					rows.Add(new(new(delivery.Id, presentation.Name, AudienceType(delivery.Person), delivery.Channel, notice.Action,
 						status, delivery.SentAt, reason, active && !notice.SupersededInPart && delivery.CanRetry)
 						{ LastAttemptAt = delivery.ClaimedAt ?? delivery.LastAttemptAt ?? notice.Due,
+							StudentName = presentation.StudentName,
 							GrNumber = delivery.Person.Personalization?.GetValueOrDefault("student_gr_number"),
 							ClassName = delivery.Person.Personalization?.GetValueOrDefault("student_class"),
 							DivisionName = delivery.Person.Personalization?.GetValueOrDefault("student_division") }, revision, delivery, StudentId: delivery.Person.PortalStudentId));
@@ -101,9 +103,10 @@ public partial class SchoolScheduleAppService
 					var sent = delivery.Channel == CommunicationChannelType.InApp && inbox is not null;
 					var reason = delivery.Channel == CommunicationChannelType.Email && notice.EmailQueued
 						? "Legacy email was queued; acceptance is unavailable." : "No confirmed delivery outcome is available.";
-					rows.Add(new(new(EvidenceId(revision, delivery.Person.Id, delivery.Channel), delivery.Person.Name, AudienceType(delivery.Person),
+					var presentation = RecipientPresentation.For(delivery.Person);
+					rows.Add(new(new(EvidenceId(revision, delivery.Person.Id, delivery.Channel), presentation.Name, AudienceType(delivery.Person),
 						delivery.Channel, notice.Action, sent ? "Sent" : "Failed", sent ? new DateTimeOffset(DateTime.SpecifyKind(inbox!.CreationTime, DateTimeKind.Utc)) : null,
-						sent ? null : reason, false) { LastAttemptAt = notice.Due,
+						sent ? null : reason, false) { LastAttemptAt = notice.Due, StudentName = presentation.StudentName,
 						GrNumber = delivery.Person.Personalization?.GetValueOrDefault("student_gr_number"),
 						ClassName = delivery.Person.Personalization?.GetValueOrDefault("student_class"),
 						DivisionName = delivery.Person.Personalization?.GetValueOrDefault("student_division") }, revision, StudentId: delivery.Person.PortalStudentId));
@@ -125,9 +128,10 @@ public partial class SchoolScheduleAppService
 				var retry = active && !notice.SupersededInPart && attempt is not null && dispatch.ExpiresAt > now &&
 					NotificationDispatchRetryPolicy.AllowsStaffRetry(intent.Status, intent.PlanningCompletedAt) &&
 					NotificationDispatchRetryPolicy.CanRequestStaffRetry(dispatch, attempt);
-				rows.Add(new(new(dispatch.Id, recipient?.DisplayName ?? "Unavailable recipient", recipient?.RecipientType ?? "Unknown",
+				var presentation = recipient == null ? new RecipientPresentation("Unavailable recipient") : RecipientPresentation.For(recipient);
+				rows.Add(new(new(dispatch.Id, presentation.Name, recipient?.RecipientType ?? "Unknown",
 					dispatch.Channel, notice.Action, status, dispatch.AcceptedAt, status == "Failed" ? dispatch.ErrorCode ?? "Delivery failed" : null,
-					retry) { LastAttemptAt = dispatch.IoStartedAt ?? attempt?.QueuedAt ?? intent.DueAt }, revision, Dispatch: dispatch, Intent: intent,
+					retry) { LastAttemptAt = dispatch.IoStartedAt ?? attempt?.QueuedAt ?? intent.DueAt, StudentName = presentation.StudentName }, revision, Dispatch: dispatch, Intent: intent,
 					StudentId: recipient?.RecipientType is "Student" or "ParentGuardian" ? recipient.RecipientId : null));
 			}
 			// Show intended rule-channel deliveries during planning, including recipients for whom no dispatch can be created.
@@ -140,9 +144,10 @@ public partial class SchoolScheduleAppService
 					(recipient.UserId.HasValue && recipient.UserId == person.UserId || recipient.RecipientId == person.Id ||
 						person.EmailRecipientId.HasValue && recipient.RecipientId == person.EmailRecipientId))) continue;
 				var pending = active && planning && person.UserId.HasValue;
-				rows.Add(new(new(EvidenceId(revision, person.Id, channel), person.Name, AudienceType(person), channel, notice.Action,
+				var presentation = RecipientPresentation.For(person);
+				rows.Add(new(new(EvidenceId(revision, person.Id, channel), presentation.Name, AudienceType(person), channel, notice.Action,
 					pending ? "Sending" : "Failed", null, pending ? null : "No eligible notification route or dispatch is available.", false)
-					{ LastAttemptAt = notice.Due,
+					{ LastAttemptAt = notice.Due, StudentName = presentation.StudentName,
 					GrNumber = person.Personalization?.GetValueOrDefault("student_gr_number"),
 					ClassName = person.Personalization?.GetValueOrDefault("student_class"),
 					DivisionName = person.Personalization?.GetValueOrDefault("student_division") }, revision, StudentId: person.PortalStudentId));
@@ -186,6 +191,7 @@ public partial class SchoolScheduleAppService
 		var retryable = rows.Count(item => item.Row.CanRetry);
 		if (!string.IsNullOrWhiteSpace(search))
 			rows = rows.Where(item => item.Row.RecipientName.Contains(search.Trim(), StringComparison.OrdinalIgnoreCase) ||
+				item.Row.StudentName?.Contains(search.Trim(), StringComparison.OrdinalIgnoreCase) == true ||
 				item.Row.RecipientType.Contains(search.Trim(), StringComparison.OrdinalIgnoreCase) || item.Row.NotificationType.Contains(search.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
 		var page = rows.OrderBy(item => item.Row.RecipientName).ThenBy(item => item.Row.Channel).ThenBy(item => item.Row.Id)
 			.Skip(Math.Max(0, skipCount)).Take(Math.Clamp(maxResultCount, 1, 100)).ToList();

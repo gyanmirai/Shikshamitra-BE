@@ -341,6 +341,8 @@ Only the selected source is constructed in the current scope.
 [PayrollSnapshotRefresher](../../../src/ShikshaMitra.Application/HR/Payroll/RunPayroll/PayrollSnapshotRefresher.cs) coordinates publication, including the revision check.
 [PayrollSnapshotCalculator](../../../src/ShikshaMitra.Application/HR/Payroll/RunPayroll/PayrollSnapshotCalculator.cs) composes the period inputs, compensation, attendance and adjustment decisions, row construction and retained evidence.
 Use the same calculation path for reviewed previews and approval decisions.
+The [approved leave resolver](../../../src/ShikshaMitra.Domain/HR/Payroll/Services/PayrollApprovedLeaveResolver.cs) clips approved leave to the inclusive first and last calendar dates of the payroll month.
+The repository filters and projects the stored `StartDateOnly` and `EndDateOnly` values so the host time zone cannot move a leave day into another date or month.
 [PayrollFinanceFunding](../../../src/ShikshaMitra.Application/HR/Payroll/RunPayroll/PayrollFinanceFunding.cs) maps school context, public funding options and the links on an issued slip to [Finance's versioned contract](../finance/architecture.md#payroll-funding).
 Both direct and principal issuance obtain authorization before generating documents.
 A direct run posts only the net of the issued subset, while an independent approval requires the complete batch.

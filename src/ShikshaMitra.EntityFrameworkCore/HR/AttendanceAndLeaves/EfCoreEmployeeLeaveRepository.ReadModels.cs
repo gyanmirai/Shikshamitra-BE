@@ -17,8 +17,8 @@ public partial class EfCoreEmployeeLeaveRepository
 {
 	public async Task<List<PayrollApprovedLeaveRow>> GetApprovedPayrollLeaveRowsAsync(
 		IReadOnlyCollection<Guid> employeeIds,
-		DateTimeOffset rangeStart,
-		DateTimeOffset rangeEnd,
+		DateOnly rangeStart,
+		DateOnly rangeEnd,
 		CancellationToken cancellationToken = default)
 	{
 		if (employeeIds.Count == 0)
@@ -26,7 +26,6 @@ public partial class EfCoreEmployeeLeaveRepository
 			return new List<PayrollApprovedLeaveRow>();
 		}
 
-		var dbContext = await GetDbContextAsync();
 		var dbSet = await GetDbSetAsync();
 		var employeeIdList = employeeIds.ToList();
 		var query = dbSet
@@ -34,19 +33,11 @@ public partial class EfCoreEmployeeLeaveRepository
 			.AsNoTracking()
 			.Where(x =>
 				employeeIdList.Contains(x.EmployeeId) &&
-				x.Status == EmployeeLeaveStatusType.Approved);
+				x.Status == EmployeeLeaveStatusType.Approved &&
+				x.StartDateOnly <= rangeEnd &&
+				x.EndDateOnly >= rangeStart);
 
-		if (dbContext.Database.ProviderName?.Contains("Sqlite", StringComparison.OrdinalIgnoreCase) == true)
-		{
-			var sqliteRows = await ProjectPayrollLeaveRows(query).ToListAsync(cancellationToken);
-			return sqliteRows
-				.Where(x => x.StartDate <= rangeEnd && x.EndDate >= rangeStart)
-				.ToList();
-		}
-
-		return await ProjectPayrollLeaveRows(query
-				.Where(x => x.StartDate <= rangeEnd && x.EndDate >= rangeStart))
-			.ToListAsync(cancellationToken);
+		return await ProjectPayrollLeaveRows(query).ToListAsync(cancellationToken);
 	}
 
 	public async Task<List<ApprovedAttendanceLeaveRow>> GetApprovedAttendanceLeaveRowsForDateAsync(
@@ -151,8 +142,8 @@ public partial class EfCoreEmployeeLeaveRepository
 	{
 		return query.Select(x => new PayrollApprovedLeaveRow(
 			x.EmployeeId,
-			x.StartDate,
-			x.EndDate,
+			x.StartDateOnly,
+			x.EndDateOnly,
 			x.HalfDay,
 			x.ApprovedPaidType,
 			x.LeavePolicyRule != null ? x.LeavePolicyRule.PaidType : LeavePaidType.Unpaid,

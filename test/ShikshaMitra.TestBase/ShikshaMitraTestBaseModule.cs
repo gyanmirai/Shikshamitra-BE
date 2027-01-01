@@ -39,7 +39,10 @@ public class ShikshaMitraTestBaseModule : AbpModule
     {
         var configuration = services.GetRequiredService<IConfiguration>();
         configuration["ShikshaMitra:Seeders:Profile"] ??= "FullDemo";
-        var context = new DataSeedContext().WithProperty("ShikshaMitra:SampleSchool", true);
+        // Fixed attendance and payroll scenarios span both sides of the June 2026 year boundary.
+        var context = new DataSeedContext()
+            .WithProperty("ShikshaMitra:SampleSchool", true)
+            .WithProperty("ShikshaMitra:AdditionalAcademicYearStarts", new[] { 2025, 2026 });
         return services.GetRequiredService<IDataSeeder>().SeedAsync(context);
     }
 }

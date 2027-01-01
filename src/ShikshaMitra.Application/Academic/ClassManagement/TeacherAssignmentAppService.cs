@@ -34,7 +34,7 @@ public class TeacherAssignmentAppService(
 	IRepository<Standard, Guid> standardRepository,
 	IRepository<Employee, Guid> employeeRepository,
 	IIdentityUserRepository userRepository,
-	IdentityUserManager identityUserManager,
+	IRepository<IdentityUser, Guid> identityUserQueryRepository,
 	IDistributedCache<List<TeacherInfoDto>> teacherCache,
 	IGuidGenerator guidGenerator,
 	ILogger<TeacherAssignmentAppService> logger,
@@ -762,14 +762,16 @@ public class TeacherAssignmentAppService(
 			}
 
 			// Filter by EmployeeGroup.Teaching
+			var tenantId = CurrentTenant.Id;
 			employeesQuery = employeesQuery.Where(e =>
-				e.EmployeeGroup == EmployeeGroupType.Teaching
+				e.TenantId == tenantId && e.EmployeeGroup == EmployeeGroupType.Teaching && e.UserId.HasValue
 			);
 
-			List<Employee> employees;
+			List<TeacherEmployeeKey> employees;
 			try
 			{
-				employees = await AsyncExecuter.ToListAsync(employeesQuery);
+				employees = await AsyncExecuter.ToListAsync(employeesQuery
+					.Select(employee => new TeacherEmployeeKey(employee.Id, employee.UserId!.Value)));
 			}
 			catch (Exception ex)
 			{
@@ -788,10 +790,9 @@ public class TeacherAssignmentAppService(
 
 			// Extract user IDs and query only those users (not all users)
 			var userIds = employees
-				.Where(e => e.UserId.HasValue)
-				.Select(e => e.UserId!.Value)
+				.Select(e => e.UserId)
 				.Distinct()
-				.ToList();
+				.ToArray();
 
 			if (!userIds.Any())
 			{
@@ -800,7 +801,8 @@ public class TeacherAssignmentAppService(
 			}
 
 			// Query only the required users instead of loading all users
-			var usersQuery = identityUserManager.Users.Where(u => userIds.Contains(u.Id));
+			var usersQuery = (await identityUserQueryRepository.GetQueryableAsync())
+				.Where(user => user.TenantId == tenantId && Enumerable.Contains(userIds, user.Id));
 
 			if (!string.IsNullOrWhiteSpace(search))
 			{
@@ -812,10 +814,11 @@ public class TeacherAssignmentAppService(
 				);
 			}
 
-			List<IdentityUser> users;
+			List<TeacherIdentityKey> users;
 			try
 			{
-				users = await AsyncExecuter.ToListAsync(usersQuery);
+				users = await AsyncExecuter.ToListAsync(usersQuery
+					.Select(user => new TeacherIdentityKey(user.Id, user.Name, user.Surname)));
 			}
 			catch (Exception ex)
 			{
@@ -827,15 +830,13 @@ public class TeacherAssignmentAppService(
 			}
 
 			// Filter employees to only those with non-null UserId before creating dictionary
-			var employeeLookup = employees
-				.Where(e => e.UserId.HasValue)
-				.ToDictionary(e => e.UserId!.Value);
+			var employeeLookup = employees.ToDictionary(employee => employee.UserId, employee => employee.Id);
 
 			var result = users
 				.Where(u => employeeLookup.ContainsKey(u.Id))
 				.Select(user => new TeacherInfoDto
 				{
-					TeacherId = employeeLookup[user.Id].Id,
+					TeacherId = employeeLookup[user.Id],
 					TeacherName = $"{user.Name ?? ""} {user.Surname ?? ""}".Trim()
 				})
 				.Where(t => !string.IsNullOrWhiteSpace(t.TeacherName))
@@ -884,4 +885,7 @@ public class TeacherAssignmentAppService(
 			);
 		}
 	}
+
+	private sealed record TeacherEmployeeKey(Guid Id, Guid UserId);
+	private sealed record TeacherIdentityKey(Guid Id, string? Name, string? Surname);
 }

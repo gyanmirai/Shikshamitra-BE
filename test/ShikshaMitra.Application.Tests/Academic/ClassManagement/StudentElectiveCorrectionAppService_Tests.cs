@@ -1,4 +1,5 @@
 using System;
+using System.Data.Common;
 using System.Security.Claims;
 using System.Linq;
 using System.Threading;
@@ -40,6 +41,45 @@ public class StudentElectiveCorrectionAppService_Tests : ShikshaMitraApplication
 {
 	private IStudentElectiveCorrectionAppService Service => GetRequiredService<IStudentElectiveCorrectionAppService>();
 	private IRepository<T, Guid> Repo<T>() where T : class, Volo.Abp.Domain.Entities.IEntity<Guid> => GetRequiredService<IRepository<T, Guid>>();
+
+	[Fact]
+	public async Task Serializable_rollback_retries_but_unknown_outcomes_and_invalid_reviews_do_not()
+	{
+		var attempts = 0;
+		await StudentElectiveCorrectionAppService.ExecuteWithSerializationRetryAsync(() =>
+		{
+			attempts++;
+			return attempts < 3
+				? Task.FromException(new InvalidOperationException("Provider wrapper", new CorrectionDbException("40001")))
+				: Task.CompletedTask;
+		}, CancellationToken.None);
+		attempts.ShouldBe(3);
+
+		attempts = 0;
+		await Should.ThrowAsync<CorrectionDbException>(() => StudentElectiveCorrectionAppService.ExecuteWithSerializationRetryAsync(() =>
+		{
+			attempts++;
+			return Task.FromException(new CorrectionDbException("40001"));
+		}, CancellationToken.None));
+		attempts.ShouldBe(4);
+
+		foreach (var error in new Exception[] { new CorrectionDbException("08006"), new BusinessException("ClassManagement:ElectiveCorrectionReviewChanged") })
+		{
+			attempts = 0;
+			var thrown = await Should.ThrowAsync<Exception>(() => StudentElectiveCorrectionAppService.ExecuteWithSerializationRetryAsync(() =>
+			{
+				attempts++;
+				return Task.FromException(error);
+			}, CancellationToken.None));
+			thrown.ShouldBeSameAs(error);
+			attempts.ShouldBe(1);
+		}
+	}
+
+	private sealed class CorrectionDbException(string sqlState) : DbException
+	{
+		public override string SqlState => sqlState;
+	}
 
 	[Fact]
 	public Task Forged_admin_claim_does_not_authorize_locked_corrections() => WithUnitOfWorkAsync(async () =>

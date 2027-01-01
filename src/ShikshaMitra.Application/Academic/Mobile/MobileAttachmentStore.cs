@@ -18,14 +18,14 @@ public record MobileStoredAttachment(Guid Id, string Name, string BlobName, stri
 
 [Authorize]
 [RemoteService(false)]
-public class MobileAttachmentStore(IBlobContainer blobs) : ApplicationService, ITransientDependency
+public class MobileAttachmentStore(IBlobContainer blobs, IMobileAttachmentContainerLock containerLock) : ApplicationService, ITransientDependency
 {
 	private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 	private string Prefix(Guid studentId, Guid referenceId) => $"mobile-academics/{CurrentTenant.Id:N}/{CurrentUser.Id:N}/{studentId:N}/{referenceId:N}/";
 
 	public async Task<MobileStoredAttachment> UploadAsync(Guid studentId, Guid referenceId, IRemoteStreamContent file)
 	{
-		if (!CurrentTenant.Id.HasValue || !CurrentUser.Id.HasValue) throw MobileAcademicContextAppService.Invalid("Authentication required.");
+		if (CurrentTenant.Id is not Guid tenantId || !CurrentUser.Id.HasValue) throw MobileAcademicContextAppService.Invalid("Authentication required.");
 		using var content = new MemoryStream();
 		var stream = file.GetStream();
 		var buffer = new byte[81920];
@@ -43,8 +43,9 @@ public class MobileAttachmentStore(IBlobContainer blobs) : ApplicationService, I
 		if (!FileValidationService.IsMatchingDocumentContentType(extension, file.ContentType))
 			throw new BusinessException(MobileSubmissionErrorCodes.InvalidFile);
 		var id = GuidGenerator.Create();
-		var blob = $"files/{CurrentTenant.Id}/{id:N}{extension}";
+		var blob = $"files/{tenantId}/{id:N}{extension}";
 		var attachment = new MobileStoredAttachment(id, name, blob, file.ContentType!, bytes.Length);
+		await containerLock.AcquireForFirstWriteAsync(tenantId);
 		await blobs.SaveAsync(blob, bytes);
 		await blobs.SaveAsync(Prefix(studentId, referenceId) + id.ToString("N") + ".json", JsonSerializer.SerializeToUtf8Bytes(attachment, JsonOptions));
 		return attachment;

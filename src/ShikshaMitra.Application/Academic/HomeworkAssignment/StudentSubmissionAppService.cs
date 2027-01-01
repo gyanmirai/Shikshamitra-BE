@@ -11,6 +11,7 @@ using ShikshaMitra.TenantSettings.AcademicSetups;
 using ShikshaMitra.TenantSettings.Divisions;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Linq;
 
@@ -49,10 +50,8 @@ public class StudentSubmissionAppService(
                 .WithData("Actual", homework.SubmissionType);
 
         EnsureHomeworkOpenForSubmission(homework);
-        var student = await studentRepository.GetAsync(input.StudentId);
-        var divisionId = student.DivisionId
-            ?? throw new BusinessException("ShikshaMitra.Homework:StudentDivisionRequired")
-                .WithData("StudentId", input.StudentId);
+        var divisionId = await GetStudentDivisionAsync(
+            input.StudentId, "ShikshaMitra.Homework:StudentDivisionRequired");
         await EnsureCurrentUserCanAccessHomeworkDivisionAsync(homework, divisionId);
         await eligibility.EnsureEligibleAsync(homework.AcademicYearId, divisionId,
             LearningTaskEnrollmentEligibility.AssignedDate(homework, divisionId), input.StudentId);
@@ -108,10 +107,8 @@ public class StudentSubmissionAppService(
                 .WithData("Expected", SubmissionType.FileUpload)
                 .WithData("Actual", assignment.SubmissionType);
 
-        var student = await studentRepository.GetAsync(input.StudentId);
-        var divisionId = student.DivisionId
-            ?? throw new BusinessException("ShikshaMitra.Assignment:StudentDivisionRequired")
-                .WithData("StudentId", input.StudentId);
+        var divisionId = await GetStudentDivisionAsync(
+            input.StudentId, "ShikshaMitra.Assignment:StudentDivisionRequired");
         var schedule = assignment.DivisionSchedules.FirstOrDefault(s => s.DivisionId == divisionId)
             ?? throw new BusinessException("ShikshaMitra.Assignment:StudentNotInAssignedDivision")
                 .WithData("StudentId", input.StudentId)
@@ -142,6 +139,19 @@ public class StudentSubmissionAppService(
             SubmittedAt = submission.SubmissionDate.Value,
             Status = submission.Status
         };
+    }
+
+    private async Task<Guid> GetStudentDivisionAsync(Guid studentId, string missingDivisionErrorCode)
+    {
+        var query = await studentRepository.GetQueryableWithoutAutoIncludesAsync();
+        var student = await asyncExecuter.FirstOrDefaultAsync(query
+            .Where(row => row.Id == studentId)
+            .Select(row => new { row.DivisionId }))
+            ?? throw new EntityNotFoundException(typeof(Student), studentId);
+
+        return student.DivisionId
+            ?? throw new BusinessException(missingDivisionErrorCode)
+                .WithData("StudentId", studentId);
     }
 
     [Authorize(ShikshaMitraSubmodulePermissions.Academics.HomeworkAndAssignment_AssessmentAndFeedback.View)]

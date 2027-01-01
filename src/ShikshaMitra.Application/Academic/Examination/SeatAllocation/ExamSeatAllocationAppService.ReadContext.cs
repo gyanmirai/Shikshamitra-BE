@@ -19,6 +19,16 @@ public partial class ExamSeatAllocationAppService
         plans ??= await seatingPlanRepository.GetListAsync(plan => plan.ExamId == exam.Id);
         subjects ??= await seatingPlanSubjectRepository.GetListAsync(subject => subject.ExamId == exam.Id);
         allocations ??= await seatAllocationRepository.GetListAsync(allocation => allocation.ExamId == exam.Id);
+        var (students, selections) = await LoadSeatingRosterAsync(exam, subjects);
+        var roomIds = exam.ExamSubjects.SelectMany(subject => subject.RoomAssignments).SelectMany(assignment => assignment.RoomIds)
+            .Concat(plans.SelectMany(plan => ParseGuidCsv(plan.RoomIdsCsv))).Distinct().ToList();
+        var rooms = roomIds.Count == 0 ? new List<Room>() : await roomRepository.GetListAsync(room => roomIds.Contains(room.Id));
+        return new SeatingReadContext(plans, subjects, allocations, students, selections, rooms);
+    }
+
+    private async Task<(List<SeatingStudentKey> Students, List<SeatingSelectionKey> Selections)> LoadSeatingRosterAsync(
+        Exam exam, IReadOnlyList<ExamSeatingPlanSubject> subjects)
+    {
         var divisionIds = exam.ExamDivisions.Select(division => division.DivisionId)
             .Concat(exam.ExamSubjects.SelectMany(subject => subject.RoomAssignments).Select(assignment => assignment.DivisionId))
             .Distinct().ToList();
@@ -30,10 +40,7 @@ public partial class ExamSeatAllocationAppService
         var selections = await AsyncExecuter.ToListAsync((await studentElectiveSelectionRepository.GetQueryableAsync())
             .Where(selection => studentIds.Contains(selection.StudentId) && subjectIds.Contains(selection.SelectedSubjectId))
             .Select(selection => new SeatingSelectionKey(selection.StudentId, selection.SelectedSubjectId)));
-        var roomIds = exam.ExamSubjects.SelectMany(subject => subject.RoomAssignments).SelectMany(assignment => assignment.RoomIds)
-            .Concat(plans.SelectMany(plan => ParseGuidCsv(plan.RoomIdsCsv))).Distinct().ToList();
-        var rooms = roomIds.Count == 0 ? new List<Room>() : await roomRepository.GetListAsync(room => roomIds.Contains(room.Id));
-        return new SeatingReadContext(plans, subjects, allocations, students, selections, rooms);
+        return (students, selections);
     }
 
     private async Task<ILookup<Guid, ExamSeatAllocation>> LoadExternalSeatConflictsAsync(Exam exam, SeatingReadContext context)
@@ -81,16 +88,23 @@ public partial class ExamSeatAllocationAppService
     private static HashSet<Guid> GetEligibleStudentIds(Exam exam, ExamSeatingPlan plan, SeatingReadContext context)
     {
         var planSubjects = context.Subjects.Where(subject => subject.SeatingPlanId == plan.Id).ToList();
+        return GetEligibleStudentIds(exam, plan, planSubjects, context.Students, context.Selections);
+    }
+
+    private static HashSet<Guid> GetEligibleStudentIds(Exam exam, ExamSeatingPlan plan,
+        IEnumerable<ExamSeatingPlanSubject> planSubjects, IReadOnlyList<SeatingStudentKey> students,
+        IReadOnlyList<SeatingSelectionKey> allSelections)
+    {
         var examSubjectIds = planSubjects.Select(subject => subject.ExamSubjectId).ToHashSet();
         var divisionIds = exam.ExamSubjects.Where(subject => examSubjectIds.Contains(subject.Id))
             .SelectMany(subject => subject.RoomAssignments).Select(assignment => assignment.DivisionId).ToHashSet();
         if (divisionIds.Count == 0) divisionIds = exam.ExamDivisions.Select(division => division.DivisionId).ToHashSet();
         var excluded = ParseGuidCsv(plan.ExcludedStudentIdsCsv).ToHashSet();
-        var candidates = context.Students.Where(student => student.DivisionId.HasValue && divisionIds.Contains(student.DivisionId.Value) && !excluded.Contains(student.Id))
+        var candidates = students.Where(student => student.DivisionId.HasValue && divisionIds.Contains(student.DivisionId.Value) && !excluded.Contains(student.Id))
             .Select(student => student.Id).ToHashSet();
         var subjectIds = planSubjects.Select(subject => subject.SubjectId).Distinct().ToHashSet();
         if (subjectIds.Count == 0) return candidates;
-        var selections = context.Selections.Where(selection => candidates.Contains(selection.StudentId) && subjectIds.Contains(selection.SubjectId)).ToList();
+        var selections = allSelections.Where(selection => candidates.Contains(selection.StudentId) && subjectIds.Contains(selection.SubjectId)).ToList();
         if (selections.Count == 0 || selections.Select(selection => selection.SubjectId).Distinct().Count() != subjectIds.Count) return candidates;
         var selected = selections.Select(selection => selection.StudentId).ToHashSet();
         return candidates.Where(selected.Contains).ToHashSet();

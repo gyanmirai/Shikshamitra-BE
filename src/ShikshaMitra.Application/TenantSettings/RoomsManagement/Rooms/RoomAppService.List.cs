@@ -116,7 +116,7 @@ public partial class RoomAppService
 			var feedback = LazyServiceProvider.LazyGetRequiredService<DivisionRoomConflictFeedback>();
 			conflictMessages = await feedback.GetMessagesAsync(conflicts.DistinctBy(booking => booking.RoomId).ToArray());
 		}
-		return new(total, rows.Select(row =>
+		var items = rows.Select(row =>
 		{
 			var dto = ObjectMapper.Map<Room, RoomDto>(row.Room);
 			dto.BuildingName = row.BuildingName!;
@@ -124,7 +124,31 @@ public partial class RoomAppService
 			dto.RoomTypeName = row.RoomTypeName!;
 			dto.DivisionBookingConflict = conflictMessages.GetValueOrDefault(row.Room.Id);
 			return dto;
-		}).ToList());
+		}).ToList();
+		if (input.DivisionStandardId == null) await PopulateAssignedDivisionsAsync(items);
+		return new(total, items);
+	}
+
+	private async Task PopulateAssignedDivisionsAsync(IReadOnlyList<RoomDto> rooms)
+	{
+		if (rooms.Count == 0) return;
+		var ids = rooms.Select(room => room.Id).ToArray();
+		var divisions = LazyServiceProvider.LazyGetRequiredService<IDivisionRepository>();
+		var scope = LazyServiceProvider.LazyGetRequiredService<AcademicHierarchyQueryScope>();
+		var query = await scope.DivisionsAsync(await divisions.GetQueryableAsync());
+		var assignments = await AsyncExecuter.ToListAsync(query
+			.Where(division => division.RoomId.HasValue && ids.Contains(division.RoomId.Value))
+			.OrderBy(division => division.Standard.Name).ThenBy(division => division.Name)
+			.Select(division => new
+			{
+				RoomId = division.RoomId!.Value,
+				Capacity = new RoomDivisionCapacityDto(division.Id, division.Name, division.Standard.Name,
+					division.Standard.EducationMediumStage.EducationMedium.EducationBoard.AcademicYear.Name,
+					division.Strength)
+			}));
+		var byRoom = assignments.ToLookup(assignment => assignment.RoomId, assignment => assignment.Capacity);
+		foreach (var room in rooms)
+			room.AssignedDivisions = byRoom[room.Id].ToList();
 	}
 
 	private static string Sorting(string? sorting)

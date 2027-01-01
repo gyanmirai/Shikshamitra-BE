@@ -69,6 +69,7 @@ public partial class RoomToRoomDtoMapper : MapperBase<Room, RoomDto>
 	public override RoomDto Map(Room source) => Create(source);
 
 	[MapperIgnoreTarget(nameof(RoomDto.DivisionBookingConflict))]
+	[MapperIgnoreTarget(nameof(RoomDto.AssignedDivisions))]
 	[MapperIgnoreTarget(nameof(RoomDto.BuildingName))]
 	[MapperIgnoreTarget(nameof(RoomDto.FloorName))]
 	[MapperIgnoreTarget(nameof(RoomDto.RoomTypeName))]

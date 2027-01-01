@@ -49,4 +49,6 @@ The monitor counts explicit Student, Transport and HR releases, leave settlement
 
 Run the isolated drill with `python3 scripts/testing/protection-recovery.py --pg-bin "$(pg_config --bindir)" --scratch "$RUNNER_TEMP" --signals-only` using a disposable runner directory. It creates a private loopback database, synthetic rows and a column-limited role. No school database or notification channel is used.
 
+The same drill verifies aggregate MFA coverage for host and school accounts, deleted and suspended accounts, role membership across school boundaries, and denial of direct email reads and account writes by the observer role.
+
 In staging, verify the runner against real migrated tables and synthetic users. Exercise a role edit, controlled download burst, quiet window and simulated backup failure. Confirm the intended on-call owner receives and acknowledges each alert. Record the runner alias, UTC start, detection, acknowledgement, containment, recovery, evidence reference and any follow-up owner and deadline. Test the missing-run alarm separately. Keep live delivery and recovery marked unverified until that evidence exists.

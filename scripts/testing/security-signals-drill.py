@@ -101,3 +101,43 @@ def exercise(psql, env, work):
     seed('REVOKE SELECT ("Action") ON "HR_AuditEvents" FROM observer')
     expect(2, "audit_check_unavailable")
     print(f"Security signals: {checks} isolated monitor cases passed.")
+
+    role, suspended, deleted, outsider, host = (uuid4() for _ in range(5))
+    seed(f"""
+        CREATE TABLE "AbpUsers" ("Id" uuid PRIMARY KEY, "TenantId" uuid, "IsActive" boolean,
+            "IsDeleted" boolean, "TwoFactorEnabled" boolean, "Email" text);
+        CREATE TABLE "AbpUserRoles" ("TenantId" uuid, "UserId" uuid, "RoleId" uuid);
+        INSERT INTO "AbpUsers" VALUES
+            ('{actor}', '{school}', TRUE, FALSE, TRUE, 'private'),
+            ('{colleague}', '{school}', TRUE, FALSE, FALSE, 'private'),
+            ('{suspended}', '{school}', FALSE, FALSE, TRUE, 'private'),
+            ('{deleted}', '{school}', TRUE, TRUE, TRUE, 'private'),
+            ('{outsider}', '{other}', TRUE, FALSE, TRUE, 'private'),
+            ('{host}', NULL, TRUE, FALSE, FALSE, 'private');
+        INSERT INTO "AbpUserRoles" VALUES
+            ('{school}', '{actor}', '{role}'),
+            ('{other}', '{colleague}', '{role}'),
+            ('{other}', '{outsider}', '{role}');
+        GRANT SELECT ("Id","TenantId","IsActive","IsDeleted","TwoFactorEnabled") ON "AbpUsers" TO observer;
+        GRANT SELECT ("TenantId","UserId","RoleId") ON "AbpUserRoles" TO observer;
+    """)
+    inventory = monitor.with_name("account-coverage.sql")
+    cases = (
+        (str(school), "all", "3|1|1|1"),
+        (str(other), "all", "1|0|1|0"),
+        ("host", "all", "1|0|0|1"),
+        (str(school), str(role), "1|0|1|0"),
+        (str(other), str(role), "1|0|1|0"),
+    )
+    for scope, cohort, expected in cases:
+        result = subprocess.run([psql, "-XqAtw", "-v", "ON_ERROR_STOP=1", "-v", f"scope={scope}",
+                                 "-v", f"cohort={cohort}", "-f", str(inventory)], env=settings,
+                                text=True, capture_output=True, timeout=10)
+        if result.returncode != 0 or result.stdout.strip() != expected or result.stderr:
+            raise RuntimeError("Account inventory returned unexpected counts or nonaggregate output.")
+    for statement in ('SELECT "Email" FROM "AbpUsers"', 'UPDATE "AbpUsers" SET "IsActive" = FALSE'):
+        result = subprocess.run([psql, "-XqAtw", "-v", "ON_ERROR_STOP=1", "-c", statement],
+                                env=settings, text=True, capture_output=True, timeout=10)
+        if result.returncode == 0 or result.stdout.strip():
+            raise RuntimeError("Account inventory role received broader access than required.")
+    print(f"Account inventory: {len(cases)} aggregate cases and 2 least-privilege checks passed.")

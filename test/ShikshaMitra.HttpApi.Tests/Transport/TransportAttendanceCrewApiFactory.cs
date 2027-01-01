@@ -155,7 +155,7 @@ public class TransportAttendanceCrewApiFactory : ShikshaMitraApiTestFactory
 			var assigned = await TripAsync("Early", 7, driver.StaffId, conductor.StaffId);
 			var other = await TripAsync("Late", 9, null, null);
 			var rider = new TransportMember(Guid.NewGuid(), tenantId, medium.Id, TransportMemberType.Student,
-				Guid.NewGuid(), null, "Test rider", null, null, null, null, null, null, null);
+				Guid.NewGuid(), null, "Test rider", "QA-GR-001", null, null, null, null, null, null);
 			rider.SetAcademicYear(year.Id);
 			await services.GetRequiredService<IRepository<TransportMember, Guid>>().InsertAsync(rider, true);
 			var assignment = new TransportMemberRouteAssignment(Guid.NewGuid(), tenantId, medium.Id, rider.Id, route.Id,

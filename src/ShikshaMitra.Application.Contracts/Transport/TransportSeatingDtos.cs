@@ -11,7 +11,7 @@ public sealed record TransportSeatingTimingDto(Guid TripId, string Direction, st
 	IReadOnlyList<TransportSeatingOccupancyDto> Occupied, int ApprovedStudentCount, Guid[] StopIds);
 public sealed record TransportSeatingOccupancyDto(Guid? AllocationId, Guid? AssignmentId, int Row, int Position);
 public sealed record TransportSeatingStudentDto(Guid AssignmentId, Guid StudentId, string Name, string? ClassName, string? DivisionName,
-	string? PickupStop, string? DropStop, Guid[] EligibleTripIds);
+	string? PickupStop, string? DropStop, Guid[] EligibleTripIds, string? MemberCode = null);
 public sealed record TransportSeatingWorkspaceDto(IReadOnlyList<TransportSeatingTimingDto> Timings,
 	IReadOnlyList<TransportSeatingStudentDto> Students, bool CanEdit);
 public sealed record TransportSeatSelectionDto(Guid TripId, Guid LayoutId, int Row, int Position,

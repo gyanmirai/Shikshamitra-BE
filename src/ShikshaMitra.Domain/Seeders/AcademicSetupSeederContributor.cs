@@ -57,9 +57,10 @@ public class AcademicSetupSeederContributor : BaseSeederContributor
 
 	public override async Task SeedAsync(DataSeedContext context)
 	{
+		context.Properties.TryGetValue("ShikshaMitra:AdditionalAcademicYearStarts", out var additionalYears);
 		var expectedYears = TimePhase(
 			"graph build",
-			() => BuildExpectedAcademicYears(DateTime.Now.Year));
+			() => BuildExpectedAcademicYears(DateTime.Now.Year, additionalYears as int[] ?? []));
 		ValidateExpectedGraph(expectedYears);
 
 		var existing = await TimePhaseAsync("preload", PreloadExistingAcademicSetupAsync);
@@ -241,9 +242,11 @@ public class AcademicSetupSeederContributor : BaseSeederContributor
 		return new ExistingAcademicSetup(years, boards, mediums, stages, standards, divisions);
 	}
 
-	private static IReadOnlyList<AcademicYearSpec> BuildExpectedAcademicYears(int currentYear)
+	private static IReadOnlyList<AcademicYearSpec> BuildExpectedAcademicYears(int currentYear, int[] additionalYears)
 	{
 		return Enumerable.Range(currentYear - 1, 3)
+			.Union(additionalYears)
+			.Order()
 			.Select(startYear =>
 			{
 				var endYear = startYear + 1;

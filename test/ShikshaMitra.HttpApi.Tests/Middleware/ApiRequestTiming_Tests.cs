@@ -3,12 +3,16 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics.Metrics;
 using System.Net;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Abstractions;
+using Microsoft.AspNetCore.Mvc.Controllers;
+using Microsoft.AspNetCore.Mvc.Infrastructure;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.AspNetCore.TestHost;
@@ -22,6 +26,8 @@ using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using ShikshaMitra.Common.Middleware;
 using ShikshaMitra.Communication.Notifications;
+using ShikshaMitra.Controllers.HostTenants;
+using ShikshaMitra.Controllers.HR.AttendanceAndLeaves;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.EntityFrameworkCore.HostTenants;
 using ShikshaMitra.HR.Reports;
@@ -98,8 +104,8 @@ public class ApiRequestTiming_Tests
 
 		attempts.ToArray().ShouldBe(new[]
 		{
-			typeof(AcademicYearAppService), typeof(UserScopeAppService), typeof(ILibraryDashboardAppService),
-			typeof(IBookAppService), typeof(ILibraryMemberAppService), typeof(IAttendanceRegisterAppService),
+			typeof(AcademicYearAppService), typeof(UserScopeAppService), typeof(IAttendanceRegisterAppService),
+			typeof(ILibraryDashboardAppService), typeof(IBookAppService), typeof(ILibraryMemberAppService),
 			typeof(INotificationInboxAppService), typeof(IPayrollPreviewRunAppService),
 			typeof(IHrReportingWorkspaceAppService), typeof(IHrTableExportAppService), typeof(IAdmissionInquiryAppService)
 		});
@@ -284,8 +290,9 @@ public class ApiRequestTiming_Tests
 		Received.InOrder(() =>
 		{
 			((IDisposable)register).Dispose();
+			if (Environment.ProcessorCount > 1) ((IDisposable)branding).Dispose();
 			((IDisposable)search).Dispose();
-			((IDisposable)branding).Dispose();
+			if (Environment.ProcessorCount == 1) ((IDisposable)branding).Dispose();
 			((IDisposable)deadlines).Dispose();
 			((IDisposable)inbox).Dispose();
 			((IDisposable)payroll).Dispose();
@@ -344,10 +351,56 @@ public class ApiRequestTiming_Tests
 		register.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
 	}
 
+	[Fact]
+	public async Task School_entry_prepares_only_the_four_read_actions_after_start_without_invoking_them()
+	{
+		static ControllerActionDescriptor ActionFor<T>(string method) => new()
+		{
+			ControllerTypeInfo = typeof(T).GetTypeInfo(),
+			MethodInfo = typeof(T).GetMethod(method)!
+		};
+		var actions = new[]
+		{
+			ActionFor<HostSessionController>(nameof(HostSessionController.GetAsync)),
+			ActionFor<AcademicYearAppService>(nameof(AcademicYearAppService.GetListAsync)),
+			ActionFor<UserScopeAppService>(nameof(UserScopeAppService.GetUserScopeHierarchyAsync)),
+			ActionFor<AttendanceRegisterController>(nameof(AttendanceRegisterController.GetGroupedAsync)),
+			ActionFor<AttendanceRegisterController>(nameof(AttendanceRegisterController.GetAsync))
+		};
+		var descriptors = Substitute.For<IActionDescriptorCollectionProvider>();
+		descriptors.ActionDescriptors.Returns(new ActionDescriptorCollection(actions, 1));
+		var factory = Substitute.For<IActionInvokerFactory>();
+		var invoker = Substitute.For<IActionInvoker>();
+		var prepared = new List<ActionContext>();
+		factory.CreateInvoker(Arg.Any<ActionContext>()).Returns(call =>
+		{
+			prepared.Add(call.Arg<ActionContext>());
+			return invoker;
+		});
+		await using var services = new ServiceCollection().AddSingleton(descriptors).AddSingleton(factory).BuildServiceProvider();
+		using var started = new CancellationTokenSource();
+		var lifetime = Substitute.For<IHostApplicationLifetime>();
+		lifetime.ApplicationStarted.Returns(started.Token);
+		using var warmup = new HrReadActivationWarmup(services.GetRequiredService<IServiceScopeFactory>(),
+			NullLogger<HrReadActivationWarmup>.Instance, new AttendanceRegisterModelChoice(), lifetime);
+		await warmup.StartAsync(CancellationToken.None);
+		await warmup.AdmissionMetadataReady.WaitAsync(TimeSpan.FromSeconds(10));
+		prepared.ShouldBeEmpty();
+		await started.CancelAsync();
+		await warmup.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10));
+		prepared.Count.ShouldBe(Environment.ProcessorCount > 1 ? 4 : 0);
+		for (var index = 0; index < prepared.Count; index++)
+		{
+			prepared[index].ActionDescriptor.ShouldBeSameAs(actions[index]);
+			prepared[index].HttpContext.Request.Method.ShouldBe(HttpMethods.Get);
+		}
+		await invoker.DidNotReceive().InvokeAsync();
+	}
+
 	[Theory]
 	[InlineData(false)]
 	[InlineData(true)]
-	public async Task Summary_preparation_waits_for_start_and_skips_a_selected_regular_model(bool regularReady)
+	public async Task Register_prepares_independently_of_salary_on_multicore_and_skips_a_selected_regular_model(bool regularReady)
 	{
 		using var started = new CancellationTokenSource();
 		var lifetime = Substitute.For<IHostApplicationLifetime>();
@@ -359,7 +412,10 @@ public class ApiRequestTiming_Tests
 		var salary = Substitute.For<IUnitOfWork>();
 		salary.Items.Returns(new Dictionary<string, object>());
 		salary.Options.Returns(new AbpUnitOfWorkOptions { IsTransactional = false });
-		units.Begin(Arg.Any<AbpUnitOfWorkOptions>(), true).Returns(salary, read);
+		var early = Environment.ProcessorCount > 1 && !regularReady;
+		var prepared = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		read.When(unit => unit.Dispose()).Do(_ => prepared.TrySetResult());
+		units.Begin(Arg.Any<AbpUnitOfWorkOptions>(), true).Returns(early ? read : salary, early ? salary : read);
 		await using var metadata = new TimingDbContext(new DbContextOptionsBuilder<TimingDbContext>()
 			.UseNpgsql().EnableServiceProviderCaching(false).Options);
 		var db = Substitute.For<ShikshaMitraDbContext>(new DbContextOptionsBuilder<ShikshaMitraDbContext>().UseNpgsql().Options, null);
@@ -369,13 +425,20 @@ public class ApiRequestTiming_Tests
 		salary.ServiceProvider.Returns(scope);
 		await using var provider = new ServiceCollection().AddSingleton(units).BuildServiceProvider();
 		var choice = new AttendanceRegisterModelChoice();
+		if (regularReady) choice.RegularModelReady();
 		using var warmup = new HrReadActivationWarmup(provider.GetRequiredService<IServiceScopeFactory>(),
 			NullLogger<HrReadActivationWarmup>.Instance, choice, lifetime);
 		await warmup.StartAsync(CancellationToken.None);
 		await warmup.AdmissionMetadataReady.WaitAsync(TimeSpan.FromSeconds(10));
 		warmup.ExecuteTask!.IsCompleted.ShouldBeFalse();
-		_ = db.DidNotReceive().Model;
-		if (regularReady) choice.RegularModelReady();
+		if (early)
+		{
+			await prepared.Task.WaitAsync(TimeSpan.FromSeconds(10));
+			AttendanceSummaryRead.IsActive(read).ShouldBeTrue();
+			_ = db.Received(1).Model;
+		}
+		else _ = db.DidNotReceive().Model;
+		SalaryEditorRead.IsActive(salary).ShouldBeFalse();
 		await started.CancelAsync();
 		await warmup.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10));
 		SalaryEditorRead.IsActive(salary).ShouldBeTrue();

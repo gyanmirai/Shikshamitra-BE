@@ -43,12 +43,20 @@ Query errors are never converted into active status.
 
 ### School access before the endpoint
 
+On multicore hosts, [access preparation](../../../src/ShikshaMitra.HttpApi.Host/Diagnostics/AccessServiceWarmup.cs) builds the local OpenIddict server and validation options alongside application initialization.
+The disposable scope resolves the dispatchers without invoking them.
+The first school requests still validate their own tokens, accounts, roles and permissions.
+Use `AccessServiceWarmup_Tests` to check disposal and measure listener readiness separately from the first concurrent authenticated reads.
+
 The [access context](../../../src/ShikshaMitra.EntityFrameworkCore/HostTenants/AccessReadDbContext.cs) uses the same default connection selection as the main context.
 On an ID cache miss, the [host query](../../../src/ShikshaMitra.EntityFrameworkCore/HostTenants/EfCoreHostTenantQueryRepository.cs) reads current status, school names and named connections together.
 The left join keeps schools on the default connection even when they have no named connections.
 Only the routing configuration enters the ABP cache.
 ID cache hits and name lookups check status in a separate live host query.
 [Name and routing lookups](../../../src/ShikshaMitra.EntityFrameworkCore/HostTenants/EfCoreTenantLookupRepository.cs) retain ABP tenant mapping and connection-string loading.
+For the authenticated school's own detail and single-school list, [MultiTenancyAppService](../../../src/ShikshaMitra.Application/TenantSettings/MultiTenancyAppService.cs) first checks the effective school and then uses this host lookup without connection details.
+The header receives the usual tenant DTO with live extension properties while the larger application model can still be starting.
+Host management and all writes keep the standard repository.
 After resolution the [account check](../../../src/ShikshaMitra.HttpApi.Host/Middleware/EmployeeSessionMiddleware.cs) opens its own read on the selected school connection.
 The account projection includes disabled and soft-deleted rows and matches both school and user.
 For authenticated school API calls the [dynamic claims contributor](../../../src/ShikshaMitra.HttpApi.Host/OpenIddict/SchoolDynamicClaimsContributor.cs) checks the resolved school against the signed identity.

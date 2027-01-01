@@ -24,13 +24,14 @@ public partial class AttendanceRegisterRowReader
 	}
 
 	private async Task<Dictionary<(Guid EmployeeId, DateOnly Date), AttendanceCaptureMode>> ResolveSummaryModesAsync(
-		List<EmployeeProjection> roster, RegisterSummaries? summaries, IEnumerable<RegisterPunch> daily, AttendanceCaptureMode? sharedMode)
+		List<EmployeeProjection> roster, RegisterSummaries? summaries, IReadOnlyCollection<RegisterPunch> daily, AttendanceCaptureMode? sharedMode)
 	{
+		if (daily.Count == 0 && summaries?.IncompletePunches.Count is null or 0) return [];
 		var incomplete = daily.Where(IsIncomplete).Select(p => (p.EmployeeId, p.AttendanceDate))
 			.Concat(summaries?.IncompletePunches ?? []);
 		var modes = sharedMode is { } mode
 			? incomplete.Distinct().ToDictionary(pair => pair, _ => mode)
-			: await captureModes.ResolveIncompleteAsync(roster, incomplete);
+			: await captureModes.Value.ResolveIncompleteAsync(roster, incomplete);
 		if (summaries != null)
 		{
 			foreach (var key in summaries.IncompletePunches)

@@ -64,11 +64,14 @@ public class AttendanceRegisterApi_Tests(ShikshaMitraApiTestFactory factory) : A
 		var input = new GetGroupedAttendanceRegisterInput { IncludeDays = false, EmployeeId = employee.Id };
 		foreach (var mode in Enum.GetValues<AttendanceCaptureMode>())
 		{
-			var reader = ActivatorUtilities.CreateInstance<AttendanceRegisterRowReader>(scope.ServiceProvider, new SharedCalendar(mode));
+			var capture = new Lazy<AttendanceCaptureModeReadLookupReader>(
+				() => scope.ServiceProvider.GetRequiredService<AttendanceCaptureModeReadLookupReader>());
+			var reader = ActivatorUtilities.CreateInstance<AttendanceRegisterRowReader>(scope.ServiceProvider, new SharedCalendar(mode), capture);
 			var batches = await reader.LoadBatchesAsync(input, day, day.AddDays(4),
 				new UserScopeContext { HasWildcardAcademicYear = true }, aggregate: true);
 			var summaries = Assert.IsType<RegisterSummaries>(batches.Summaries);
 			summaries.IncompletePunches.ShouldBeEmpty();
+			capture.IsValueCreated.ShouldBeFalse();
 			var totals = summaries.ByEmployee[employee.Id];
 			totals.Present.ShouldBe(3);
 			totals.MissingPunch.ShouldBe(mode == AttendanceCaptureMode.ManualStatus ? 0 : 2);
@@ -215,7 +218,7 @@ public class AttendanceRegisterApi_Tests(ShikshaMitraApiTestFactory factory) : A
 	public async Task Adjustment_Should_Not_Mark_Unrecorded_Staff_Present_When_Status_Is_Omitted(string action)
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
-		var date = new DateOnly(2026, 4, 17);
+		var date = SeededAttendanceCalendar.WorkingDay;
 		var employee = await CreateActiveRegisterEmployeeAsync($"RegMissingStatus{Guid.NewGuid():N}",
 			dateOfJoining: date.ToDateTime(TimeOnly.MinValue).AddDays(-10));
 		await AssignCapturePolicyAsync(employee.Id, date, AttendanceCaptureMode.ManualStatus);
@@ -234,7 +237,7 @@ public class AttendanceRegisterApi_Tests(ShikshaMitraApiTestFactory factory) : A
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 
-		var attendanceDate = new DateOnly(2026, 4, 17);
+		var attendanceDate = SeededAttendanceCalendar.WorkingDay;
 		var employee = await CreateActiveRegisterEmployeeAsync($"RegUnmarkedBulk{Guid.NewGuid():N}",
 			dateOfJoining: attendanceDate.ToDateTime(TimeOnly.MinValue).AddDays(-10));
 		await AssignCapturePolicyAsync(employee.Id, attendanceDate, AttendanceCaptureMode.ManualStatus);

@@ -288,6 +288,11 @@ This fixture uses synthetic authentication and does not cover network latency or
 
 ### HR release checks
 
+The [test school](../../../test/ShikshaMitra.TestBase/ShikshaMitraTestBaseModule.cs) requests academic years starting in 2025 and 2026 alongside the rolling sample years.
+These years cover the fixed attendance and payroll scenarios on both sides of 1 June 2026.
+Run the PostgreSQL unpaid-leave review in UTC and a time zone west of UTC to check that June 30 stays covered.
+Use `PayrollApprovedLeaveResolver_Tests` for inclusive date overlap, half-day units and employee filtering.
+
 Run the HR release checks and the suites in the [security regression workflow](../../../.github/workflows/security-regression.yml) locally before merging HR work.
 The [backend deployment workflow](../../../.github/workflows/deploy.yml) does not run either set of checks.
 Staging migration and deployment require a manual run on main after the [deployment regression gate](#deployment-regression-gate) passes.

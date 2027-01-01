@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
+using ShikshaMitra.HostTenants;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Auditing;
@@ -15,6 +16,7 @@ using Volo.Abp.Data;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Identity;
 using Volo.Abp.TenantManagement;
+using Volo.Abp.Threading;
 
 namespace ShikshaMitra.TenantSettings.SchoolIdentity;
 
@@ -30,7 +32,8 @@ public partial class SchoolIdentityAppService(
 	SchoolIdentityReadService reader,
 	Lazy<SchoolIdentityDocumentService> documents,
 	Lazy<IRepository<IdentityUser, Guid>> identityUsers,
-	ITenantRepository tenants) : ApplicationService, ISchoolIdentityAppService
+	ITenantLookupRepository tenants,
+	ISchoolBrandingReader brandingReader) : ApplicationService, ISchoolIdentityAppService
 {
 	public async Task<SchoolIdentityProfileDto> GetAsync(SchoolIdentityContextDto input)
 	{
@@ -157,29 +160,34 @@ public partial class SchoolIdentityAppService(
 
 	public async Task<SchoolBrandingDto> GetBrandingAsync()
 	{
-		if (!CurrentUser.IsAuthenticated) throw new AbpAuthorizationException();
-		await access.EnsureAsync(null, null);
-		var profile = await reader.ReadAsync(null, null, null, signature: false);
-		var tenant = await tenants.GetAsync(CurrentTenant.Id!.Value);
+		var (tenant, images) = await ReadBrandingAsync();
 		var branding = InstituteBranding.Read(tenant);
-		branding.Logo = BrandingAsset(profile.Effective["logo"]);
-		branding.Banner = BrandingAsset(profile.Effective["banner"]);
+		branding.Logo = BrandingAsset(images.Logo);
+		branding.Banner = BrandingAsset(images.Banner);
 		return branding;
 	}
 
-	private static SchoolBrandingAssetDto? BrandingAsset(SchoolIdentityEffectiveAssetDto effective)
+	private async Task<(Tenant, SchoolBrandingAssets)> ReadBrandingAsync()
 	{
-		var asset = effective.Selection.Mode == SchoolIdentityAssetMode.Custom ? effective.Asset : null;
-		return asset == null ? null : new() { Id = asset.Id, ContentType = asset.ContentType, Width = asset.Width, Height = asset.Height };
+		if (!CurrentUser.IsAuthenticated) throw new AbpAuthorizationException();
+		await access.EnsureAsync(null, null);
+		var school = CurrentTenant.Id!.Value;
+		var token = LazyServiceProvider.LazyGetRequiredService<ICancellationTokenProvider>().Token;
+		Tenant tenant;
+		using (CurrentTenant.Change(null))
+			tenant = await tenants.GetAsync(school, includeDetails: false, cancellationToken: token);
+		return (tenant, await brandingReader.ReadAsync(token));
 	}
+
+	private static SchoolBrandingAssetDto? BrandingAsset(SchoolIdentityAsset? asset) =>
+		asset == null ? null : new() { Id = asset.Id, ContentType = asset.ContentType, Width = asset.Width, Height = asset.Height };
 
 	public async Task<SchoolBrandingImageDto?> GetBrandingAssetAsync(SchoolIdentityAssetKind kind, string? ifNoneMatch = null)
 	{
 		if (kind is not (SchoolIdentityAssetKind.Logo or SchoolIdentityAssetKind.Banner)) throw new AbpAuthorizationException();
-		var branding = await GetBrandingAsync();
-		var selected = kind == SchoolIdentityAssetKind.Logo ? branding.Logo : branding.Banner;
-		if (selected == null) return null;
-		var asset = await assets.GetAsync(selected.Id);
+		var (_, images) = await ReadBrandingAsync();
+		var asset = kind == SchoolIdentityAssetKind.Logo ? images.Logo : images.Banner;
+		if (asset == null) return null;
 		if (asset.TenantId != CurrentTenant.Id || asset.Kind != kind) throw new AbpAuthorizationException();
 		var tag = $"\"{CurrentTenant.Id:N}-{asset.Id:N}\"";
 		if (ifNoneMatch?.Split(',').Select(value => value.Trim()).Any(value => value == "*" || value == tag || value == "W/" + tag) == true)

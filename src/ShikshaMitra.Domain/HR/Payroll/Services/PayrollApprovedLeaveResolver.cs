@@ -49,14 +49,12 @@ public class PayrollApprovedLeaveResolver : DomainService
 			return new Dictionary<Guid, IReadOnlyDictionary<DateOnly, PayrollLeaveUnits>>();
 		}
 
-		var firstDay = new DateTime(year, month, 1);
-		var lastDay = new DateTime(year, month, DateTime.DaysInMonth(year, month));
-		var rangeStart = new DateTimeOffset(firstDay);
-		var rangeEnd = new DateTimeOffset(lastDay.AddDays(1).AddTicks(-1));
+		var firstDay = new DateOnly(year, month, 1);
+		var lastDay = new DateOnly(year, month, DateTime.DaysInMonth(year, month));
 		var approvedLeaves = await _employeeLeaveRepository.GetApprovedPayrollLeaveRowsAsync(
 			employeeIds,
-			rangeStart,
-			rangeEnd,
+			firstDay,
+			lastDay,
 			cancellationToken);
 
 		var mutableResult = employeeIds.ToDictionary(
@@ -71,14 +69,11 @@ public class PayrollApprovedLeaveResolver : DomainService
 			}
 
 			var paidType = leave.ApprovedPaidType ?? leave.PolicyPaidType;
-			var overlapStart = leave.StartDate.Date > firstDay ? leave.StartDate.Date : firstDay;
-			var overlapEnd = leave.EndDate.Date < lastDay ? leave.EndDate.Date : lastDay;
+			var overlapStart = leave.StartDate > firstDay ? leave.StartDate : firstDay;
+			var overlapEnd = leave.EndDate < lastDay ? leave.EndDate : lastDay;
 			for (var date = overlapStart; date <= overlapEnd; date = date.AddDays(1))
 			{
-				var workingUnit = ResolveWorkingUnit(
-					workingUnitsByEmployee,
-					leave.EmployeeId,
-					DateOnly.FromDateTime(date));
+				var workingUnit = ResolveWorkingUnit(workingUnitsByEmployee, leave.EmployeeId, date);
 				if (workingUnit <= 0m)
 				{
 					continue;
@@ -87,13 +82,12 @@ public class PayrollApprovedLeaveResolver : DomainService
 				var unitsForDate = leave.HalfDay
 					? Math.Min(0.5m, workingUnit)
 					: workingUnit;
-				var dateOnly = DateOnly.FromDateTime(date);
-				var current = map.GetValueOrDefault(dateOnly, new PayrollLeaveUnits(0m, 0m));
+				var current = map.GetValueOrDefault(date, new PayrollLeaveUnits(0m, 0m));
 				var type = paidType == LeavePaidType.Unpaid ? "UNPAID" : leave.PayrollCategory == "CL" ? "CL" : "PAID";
 				var byType = current.ByType.ToDictionary(x => x.Key, x => x.Value);
 				var remaining = 1m - (paidType == LeavePaidType.Paid ? current.PaidUnits : current.UnpaidUnits);
 				byType[type] = byType.GetValueOrDefault(type) + Math.Min(Math.Max(remaining, 0m), unitsForDate);
-				map[dateOnly] = paidType == LeavePaidType.Paid
+				map[date] = paidType == LeavePaidType.Paid
 					? new PayrollLeaveUnits(Math.Min(1m, current.PaidUnits + unitsForDate), current.UnpaidUnits) { ByType = byType }
 					: new PayrollLeaveUnits(current.PaidUnits, Math.Min(1m, current.UnpaidUnits + unitsForDate)) { ByType = byType };
 			}

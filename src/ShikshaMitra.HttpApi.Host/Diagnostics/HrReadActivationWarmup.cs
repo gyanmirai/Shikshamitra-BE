@@ -19,6 +19,8 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.Common;
+using ShikshaMitra.Controllers.HostTenants;
+using ShikshaMitra.Controllers.HR.AttendanceAndLeaves;
 using ShikshaMitra.Employees;
 using ShikshaMitra.Domain.Finance.Fees.Settings;
 using ShikshaMitra.Domain.Finance.Fees.Settings.PaymentTerms;
@@ -98,14 +100,20 @@ public sealed class HrReadActivationWarmup(
 		var models = Task.Run(() => PrepareEntryModelsAsync(stoppingToken), stoppingToken);
 		// The host gives the regular context an independent model source on multi-core
 		// machines. Its synchronous model build must not occupy a request worker.
-		if (Environment.ProcessorCount > 1)
-		{
-			var regular = Task.Factory.StartNew(() => PrepareRegularModelAsync(stoppingToken), stoppingToken,
-				TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach, TaskScheduler.Default).Unwrap();
-			models = Task.WhenAll(models, regular);
-		}
-		return Task.WhenAll(PrepareSummaryAsync(stoppingToken), PrepareServicesAsync(models, stoppingToken));
+		if (Environment.ProcessorCount == 1)
+			return Task.WhenAll(PrepareAfterStartAsync(stoppingToken), PrepareServicesAsync(models, stoppingToken));
+
+		// The register has its own model source. It can translate its plans while
+		// the regular model is building, independently of salary editor preparation.
+		var regular = PrepareModelAsync(PrepareRegularModelAsync, stoppingToken);
+		var register = PrepareModelAsync(PrepareRegisterAsync, stoppingToken);
+		return Task.WhenAll(register, PrepareAfterStartAsync(stoppingToken),
+			PrepareServicesAsync(Task.WhenAll(models, regular), stoppingToken));
 	}
+
+	private static Task PrepareModelAsync(Func<CancellationToken, Task> prepare, CancellationToken token) =>
+		Task.Factory.StartNew(() => prepare(token), token,
+			TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach, TaskScheduler.Default).Unwrap();
 
 	private async Task PrepareServicesAsync(Task models, CancellationToken token)
 	{
@@ -152,15 +160,8 @@ public sealed class HrReadActivationWarmup(
 				.Where(action => action.ControllerTypeInfo.AsType() == typeof(ConcessionTypeController) &&
 					(action.MethodInfo.Name is nameof(ConcessionTypeController.CreateAsync) or nameof(ConcessionTypeController.GetListAsync))))
 			{
-				var http = new DefaultHttpContext { RequestServices = services };
-				http.Request.Method = action.MethodInfo.Name == nameof(ConcessionTypeController.CreateAsync)
-					? HttpMethods.Post : HttpMethods.Get;
-				var route = new RouteData();
-				foreach (var routeValue in action.RouteValues)
-				{
-					route.Values[routeValue.Key] = routeValue.Value;
-				}
-				_ = invokers.CreateInvoker(new ActionContext(http, route, action));
+				PrepareInvoker(services, invokers, action, action.MethodInfo.Name == nameof(ConcessionTypeController.CreateAsync)
+					? HttpMethods.Post : HttpMethods.Get);
 			}
 			// Initialize the configured JSON converters and pure DTO validation with a
 			// synthetic document definition. No service operation or tenant read occurs.
@@ -278,15 +279,43 @@ public sealed class HrReadActivationWarmup(
 		await PrepareAsync<ITakeAttendanceAppService>("Manual attendance", token);
 	}
 
-	private async Task PrepareSummaryAsync(CancellationToken token)
+	private async Task PrepareAfterStartAsync(CancellationToken token)
 	{
-		// These read-only models have independent EF providers. Prepare them only
-		// after the host starts, without blocking readiness on the regular model.
 		var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 		using var registration = lifetime.ApplicationStarted.Register(() => started.TrySetResult());
 		await started.Task.WaitAsync(token);
+		if (Environment.ProcessorCount > 1)
+			await PrepareInScopeAsync("School entry actions", token, PrepareSchoolActionsAsync);
 		await PrepareSalaryAsync(token);
-		await PrepareRegisterAsync(token);
+		if (Environment.ProcessorCount == 1) await PrepareRegisterAsync(token);
+	}
+
+	private static Task PrepareSchoolActionsAsync(IServiceProvider services)
+	{
+		// Only build MVC metadata once routes are available. Never invoke a filter or action.
+		var invokers = services.GetRequiredService<IActionInvokerFactory>();
+		var actions = services.GetRequiredService<IActionDescriptorCollectionProvider>().ActionDescriptors.Items;
+		foreach (var action in actions.OfType<ControllerActionDescriptor>())
+		{
+			var controller = action.ControllerTypeInfo.AsType();
+			var method = action.MethodInfo.Name;
+			if ((controller == typeof(HostSessionController) && method == nameof(HostSessionController.GetAsync)) ||
+				(controller == typeof(AcademicYearAppService) && method == nameof(AcademicYearAppService.GetListAsync)) ||
+				(controller == typeof(UserScopeAppService) && method == nameof(UserScopeAppService.GetUserScopeHierarchyAsync)) ||
+				(controller == typeof(AttendanceRegisterController) && method == nameof(AttendanceRegisterController.GetGroupedAsync)))
+				PrepareInvoker(services, invokers, action, HttpMethods.Get);
+		}
+		return Task.CompletedTask;
+	}
+
+	private static void PrepareInvoker(IServiceProvider services, IActionInvokerFactory invokers,
+		ControllerActionDescriptor action, string method)
+	{
+		var http = new DefaultHttpContext { RequestServices = services };
+		http.Request.Method = method;
+		var route = new RouteData();
+		foreach (var value in action.RouteValues) route.Values[value.Key] = value.Value;
+		_ = invokers.CreateInvoker(new ActionContext(http, route, action));
 	}
 
 	private Task PrepareSalaryAsync(CancellationToken token) =>
@@ -428,27 +457,31 @@ public sealed class HrReadActivationWarmup(
 		// use the intercepted interfaces. Resolve exactly those registrations.
 		await PrepareAsync<AcademicYearAppService>("Academic years", token);
 		await PrepareAsync<UserScopeAppService>("User scope", token);
+		// A direct register visit follows these three checks immediately.
+		await PrepareAsync<IAttendanceRegisterAppService>("Attendance register", token);
+		if (Environment.ProcessorCount > 1)
+		{
+			await PrepareAsync<HrEmployeeScopedQueryBuilder>("Staff scope", token);
+			// These requests overlap the first register on every direct visit.
+			await PrepareAsync<ISchoolIdentityAppService>("School branding", token);
+			await PrepareAsync<ITenantAppService>("School details", token);
+			await PrepareAsync<IToastPreferencesAppService>("Preferences", token);
+		}
 		await PrepareAsync<ILibraryDashboardAppService>("Library dashboard", token);
 		await PrepareAsync<IBookAppService>("Library books", token);
 		await PrepareAsync<ILibraryMemberAppService>("Library members", token);
 
-		// Generate the editor proxies before the larger roster and header graphs.
-		if (Environment.ProcessorCount > 1) await PrepareStaffServicesAsync(token);
-		await PrepareAsync<IAttendanceRegisterAppService>("Attendance register", token);
-		// Both the register and staff search resolve this builder lazily on the first scoped roster.
-		if (Environment.ProcessorCount > 1) await PrepareAsync<HrEmployeeScopedQueryBuilder>("Staff scope", token);
-		await PrepareAsync<IEmployeeSearchAppService>("Staff directory", token);
-
-		// The signed-in header requests these together. Generate their proxies sequentially
-		// in disposable scopes before those requests compete for first-use activation.
-		await PrepareAsync<ISchoolIdentityAppService>("School branding", token);
-		await PrepareAsync<IAppraisalAppService>("Appraisal deadlines", token);
-		await PrepareAsync<INotificationInboxAppService>("Inbox", token);
 		if (Environment.ProcessorCount > 1)
 		{
-			await PrepareAsync<ITenantAppService>("School details", token);
-			await PrepareAsync<IToastPreferencesAppService>("Preferences", token);
+			await PrepareStaffServicesAsync(token);
+			await PrepareAsync<AttendanceRegisterTimingReader>("Attendance timing", token);
+			await PrepareAsync<AttendanceCaptureModeReadLookupReader>("Attendance capture", token);
 		}
+		await PrepareAsync<IEmployeeSearchAppService>("Staff directory", token);
+
+		if (Environment.ProcessorCount == 1) await PrepareAsync<ISchoolIdentityAppService>("School branding", token);
+		await PrepareAsync<IAppraisalAppService>("Appraisal deadlines", token);
+		await PrepareAsync<INotificationInboxAppService>("Inbox", token);
 	}
 
 	private Task PrepareAsync<T>(string name, CancellationToken cancellationToken, Action<T>? prepare = null)

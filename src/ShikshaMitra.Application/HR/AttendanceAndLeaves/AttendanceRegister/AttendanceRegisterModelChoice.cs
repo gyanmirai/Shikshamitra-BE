@@ -15,6 +15,8 @@ public sealed class AttendanceRegisterModelChoice : ISingletonDependency
 	// Warmup may observe a decision, but only an actual read can select the summary.
 	public bool MayUseSummary => Volatile.Read(ref _choice) != Regular;
 
+	public bool SummarySelected => Volatile.Read(ref _choice) == Summary;
+
 	public bool UseSummary() => Interlocked.CompareExchange(ref _choice, Summary, Unselected) != Regular;
 
 	public void RegularModelReady() => Interlocked.CompareExchange(ref _choice, Regular, Unselected);

@@ -14,8 +14,8 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 public partial class AttendanceRegisterLookupReader(
 	IRepository<EducationMediumStage, Guid> mediumStageRepository,
 	IAbpLazyServiceProvider services,
-	StaffHolidayReader staffHolidays,
-	IRepository<Employee, Guid> employeeRepository,
+	Lazy<StaffHolidayReader> staffHolidays,
+	Lazy<IRepository<Employee, Guid>> employeeRepository,
 	IAsyncQueryableExecuter asyncExecuter)
 	: ITransientDependency
 {

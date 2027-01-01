@@ -36,8 +36,8 @@ public sealed class LeaveReadTarget
 
 public record PayrollApprovedLeaveRow(
 	Guid EmployeeId,
-	DateTimeOffset StartDate,
-	DateTimeOffset EndDate,
+	DateOnly StartDate,
+	DateOnly EndDate,
 	bool HalfDay,
 	LeavePaidType? ApprovedPaidType,
 	LeavePaidType PolicyPaidType, string PayrollCategory = "PAID");
@@ -101,8 +101,8 @@ public interface IEmployeeLeaveRepository : IRepository<EmployeeLeave, Guid>
 
 	Task<List<PayrollApprovedLeaveRow>> GetApprovedPayrollLeaveRowsAsync(
 		IReadOnlyCollection<Guid> employeeIds,
-		DateTimeOffset rangeStart,
-		DateTimeOffset rangeEnd,
+		DateOnly rangeStart,
+		DateOnly rangeEnd,
 		CancellationToken cancellationToken = default);
 
 	Task<List<ApprovedAttendanceLeaveRow>> GetApprovedAttendanceLeaveRowsForDateAsync(

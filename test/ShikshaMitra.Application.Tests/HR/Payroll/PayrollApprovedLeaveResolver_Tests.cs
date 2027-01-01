@@ -52,13 +52,28 @@ public class PayrollApprovedLeaveResolver_Tests : ShikshaMitraApplicationTestBas
 		{
 			var rows = await _leaveRepository.GetApprovedPayrollLeaveRowsAsync(
 				new[] { scenario.TargetEmployeeId },
-				new DateTimeOffset(new DateTime(2026, 1, 1)),
-				new DateTimeOffset(new DateTime(2026, 1, 31, 23, 59, 59)));
+				new DateOnly(2026, 1, 1),
+				new DateOnly(2026, 1, 31));
 
 			rows.Count.ShouldBe(2);
-			rows.ShouldContain(x => x.EmployeeId == scenario.TargetEmployeeId && x.StartDate.Date == new DateTime(2026, 1, 5));
-			rows.ShouldContain(x => x.EmployeeId == scenario.TargetEmployeeId && x.StartDate.Date == new DateTime(2026, 1, 7));
+			rows.ShouldContain(x => x.EmployeeId == scenario.TargetEmployeeId && x.StartDate == new DateOnly(2026, 1, 5));
+			rows.ShouldContain(x => x.EmployeeId == scenario.TargetEmployeeId && x.StartDate == new DateOnly(2026, 1, 7));
 			rows.ShouldAllBe(x => x.EmployeeId == scenario.TargetEmployeeId);
+		}
+	}
+
+	[Fact]
+	public async Task Repository_Should_Include_Leave_Ending_On_The_First_Day_And_Starting_On_The_Last_Day()
+	{
+		var scenario = await SeedPayrollLeaveScenarioAsync();
+		using (_currentTenant.Change(scenario.TenantId))
+		{
+			var rows = await _leaveRepository.GetApprovedPayrollLeaveRowsAsync(
+				[scenario.TargetEmployeeId], new DateOnly(2026, 1, 6), new DateOnly(2026, 1, 7));
+
+			rows.Count.ShouldBe(2);
+			rows.ShouldContain(x => x.EndDate == new DateOnly(2026, 1, 6));
+			rows.ShouldContain(x => x.StartDate == new DateOnly(2026, 1, 7) && x.HalfDay);
 		}
 	}
 

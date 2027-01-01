@@ -9,8 +9,10 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using ShikshaMitra.Academic.Timetable.Portal;
+using ShikshaMitra.Security.Passwords;
 using Volo.Abp;
 using Volo.Abp.Account;
+using Volo.Abp.Auditing;
 using Volo.Abp.Authorization;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Identity;
@@ -29,6 +31,16 @@ public class StudentPortalProfileAppService(
 	PortalStudentContextReader contextReader)
 	: ProfileAppService(userManager, identityOptions)
 {
+	[DisableAuditing]
+	public override async Task ChangePasswordAsync(ChangePasswordInput input)
+	{
+		try { await base.ChangePasswordAsync(input); }
+		catch (AbpIdentityResultException exception) when (SchoolPasswordValidator.PolicyRejection(exception.IdentityResult) is { } rejection)
+		{
+			throw rejection;
+		}
+	}
+
 	public override async Task<ProfileDto> GetAsync()
 	{
 		var profile = await base.GetAsync();

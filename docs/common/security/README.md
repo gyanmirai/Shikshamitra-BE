@@ -1,5 +1,13 @@
 # Security Implementation
 
+## Password screening
+
+The ABP identity manager registers a server-side password validator for new password creation, change and reset. It checks the full candidate password against an offline common-password snapshot, using lower-case fingerprints for the comparison. It also rejects predictable variants whose letters match the account username, email local part, current school name or the documented terms ShikshaMitra, Shikskamitra, Gyanmirai, school, admin, administrator, principal, teacher, student, parent, finance, payroll, HR, password, qwerty, welcome and letmein. Digits and punctuation do not make those terms acceptable on their own. Longer phrases containing these words alongside other distinct words remain eligible under the configured identity policy. Existing password verification and stored hashes retain ABP behavior.
+
+The embedded snapshot has 97,746 distinct SHA-256 fingerprints truncated to 128 bits, derived from the [NCSC common-password list in SecLists at commit 1a7bb9127](https://github.com/danielmiessler/SecLists/blob/1a7bb9127eca9e6ff2fc0301c597fe6e16a0cb56/Passwords/Common-Credentials/100k-most-used-passwords-NCSC.txt). The source SHA-256 is `c2e5696882c603b76bb67a47ee970897e5a76fc4c3f5547abe3d0ca340c576e0` and embedded binary SHA-256 is `2dd10b44299341e562e404afb09f2653c03a31e6089bf60293bbc63540b2686b`. Attribution is retained beside the resource. Reproduce from the pinned snapshot using PowerShell 7 and `scripts/testing/build-common-password-blocklist.ps1 -SourcePath <local-copy>`. No candidate password or fingerprint is sent to a lookup service or written to application logs by this validator.
+
+Review the snapshot periodically, confirm coverage against actual tenant password policies, and plan an approved update before replacing the pinned data. Existing composition and length settings are separate. See [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html) and the ASVS Level 2 register.
+
 ## External PDF assets
 
 The generic PDF renderer accepts remote images or fonts only from exact HTTPS asset URLs listed in the platform-managed `Pdf:AllowedRemoteAssets` configuration array. Without entries, remote fetching is disabled. Use fixed port-443 URLs without credentials, query strings or fragments. Local images, embedded fonts and the existing seating PDF do not need this configuration.

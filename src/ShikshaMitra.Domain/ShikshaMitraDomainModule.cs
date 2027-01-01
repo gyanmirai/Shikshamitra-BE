@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Identity;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.MultiTenancy;
 using ShikshaMitra.Security.UserScope;
+using ShikshaMitra.Security.Passwords;
 using ShikshaMitra.Finance.Fees.Settings.ConcessionTypes;
 using ShikshaMitra.Domain.Finance.Accounts.Settings;
 using Volo.Abp;
@@ -47,6 +48,7 @@ public class ShikshaMitraDomainModule : AbpModule
 	public override void ConfigureServices(ServiceConfigurationContext context)
 	{
 		context.Services.AddTransient<IUserValidator<IdentityUser>, EmployeeAccountEmailUserValidator>();
+		context.Services.AddTransient<IPasswordValidator<IdentityUser>, SchoolPasswordValidator>();
 		Configure<AbpLocalizationOptions>(options =>
 		{
 			options.Languages.Add(new LanguageInfo("en", "en", "English"));

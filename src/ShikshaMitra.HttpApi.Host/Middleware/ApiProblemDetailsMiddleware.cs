@@ -8,10 +8,12 @@ using System.Linq;
 using System.Net;
 using System.Text.Json;
 using System.Threading.Tasks;
+using ShikshaMitra.Security.Passwords;
 using Volo.Abp;
 using Volo.Abp.Authorization;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Entities;
+using Volo.Abp.Identity;
 using Volo.Abp.Validation;
 
 namespace ShikshaMitra.Common.Middleware;
@@ -118,6 +120,8 @@ public class ApiProblemDetailsMiddleware : ITransientDependency
 				entityNotFoundException.Message,
 				errorCode: null,
 				errors: null),
+			AbpIdentityResultException identityException when SchoolPasswordValidator.PolicyRejection(identityException.IdentityResult) is { } rejection
+				=> BuildBusinessProblem(context, rejection),
 			BusinessException businessException => BuildBusinessProblem(context, businessException),
 			ArgumentException argumentException => CreateProblemDetails(
 				context,

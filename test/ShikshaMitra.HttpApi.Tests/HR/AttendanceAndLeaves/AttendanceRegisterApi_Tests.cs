@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
@@ -666,7 +666,9 @@ public class AttendanceRegisterApi_Tests(ShikshaMitraApiTestFactory factory) : A
 		{
 			using var response = await Client.PostAsJsonAsync("/api/hr/table-query", new
 			{
-				table = "hr-attendance-register", offset = 0, size = 50,
+				table = "hr-attendance-register",
+				offset = 0,
+				size = 50,
 				query = new { startDate = attendanceDate.ToString("yyyy-MM-dd"), endDate = attendanceDate.ToString("yyyy-MM-dd"), includeDays },
 				criteria = new { filters = new[] { new { column = "employeeName", type = "contains", value = marker } } }
 			}, JsonOptions);
@@ -1127,6 +1129,30 @@ public class AttendanceRegisterApi_Tests(ShikshaMitraApiTestFactory factory) : A
 		var deniedList = await scopedClient.GetAsync(
 			$"{query}&educationMediumStageIds[0]={seeded.CurrentYearStageId:D}&educationMediumStageIds[1]={seeded.OtherYearStageId:D}");
 		await deniedList.ShouldRejectAsync("HR:Attendance:020306", HttpStatusCode.Forbidden);
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task School_wide_summary_rechecks_year_assignments_before_displaying_a_punch_stage()
+	{
+		var day = SeededAttendanceCalendar.WorkingDay;
+		var (employee, stages) = await SeedMultiStageAttendanceAsync(day);
+		var query = $"{RegisterUrl}/grouped?employeeId={employee.Id}&startDate={day:yyyy-MM-dd}&endDate={day:yyyy-MM-dd}" +
+			$"&academicYearId={stages.AcademicYearId}&includeDays=false";
+
+		var before = (await Client.GetFromJsonAsync<GroupedAttendanceRegisterResponse>(query, JsonOptions))!.Items.Single();
+		before.EducationMediumStageId.ShouldBe(stages.CurrentYearStageId);
+		before.EducationMediumStageName.ShouldBe(stages.CurrentYearStageName);
+		before.Days.ShouldBeEmpty();
+
+		await ClearEmployeeOrganizationAssignmentsAsync(employee.Id);
+		await AssignEmployeeToStageAsync(employee.Id, stages.OtherYearStageId);
+
+		var after = (await Client.GetFromJsonAsync<GroupedAttendanceRegisterResponse>(query, JsonOptions))!.Items.Single();
+		after.EmployeeId.ShouldBe(employee.Id);
+		after.EducationMediumStageId.ShouldBeNull();
+		after.EducationMediumStageName.ShouldBeNull();
+		after.Present.ShouldBe(1);
 	}
 
 	[Fact]

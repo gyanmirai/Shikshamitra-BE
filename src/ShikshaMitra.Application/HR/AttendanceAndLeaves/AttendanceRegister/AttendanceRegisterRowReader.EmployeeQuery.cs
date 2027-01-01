@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -32,13 +32,22 @@ public partial class AttendanceRegisterRowReader
 		}
 
 		var employeeIds = employees.Select(x => x.EmployeeId).ToList();
+		// For school-wide summaries the year limits display stages, not the roster.
+		// Keep the assignment order and apply the year when selecting display IDs.
+		var summaryYear = input is GetGroupedAttendanceRegisterInput { IncludeDays: false, EducationMediumStageId: null }
+			&& HrUserScopeAccess.HasHrWideAccess(scope) ? input.AcademicYearId : null;
 		var stageLookup = await hrEmployeeScopeQueryService.BuildEmployeeStageLookupAsync(
-			employeeIds,
-			input.AcademicYearId);
-		var displayStageIds = input.EducationMediumStageId is Guid requestedStage
-			? [requestedStage]
-			: await hrEmployeeScopeQueryService.ResolveAccessibleDisplayStagesAsync(
-				stageLookup.Values.SelectMany(stages => stages).Distinct().ToList(), scope);
+			employeeIds, summaryYear.HasValue ? null : input.AcademicYearId);
+		HashSet<Guid> displayStageIds;
+		if (input.EducationMediumStageId is Guid requestedStage)
+			displayStageIds = [requestedStage];
+		else
+		{
+			var assignedIds = stageLookup.Values.SelectMany(stages => stages).Distinct().ToList();
+			displayStageIds = summaryYear is Guid year
+				? await Lookups.GetYearStageIdsAsync(assignedIds, year)
+				: await hrEmployeeScopeQueryService.ResolveAccessibleDisplayStagesAsync(assignedIds, scope);
+		}
 		if (input.EducationMediumStageIds.Count > 0)
 		{
 			displayStageIds.IntersectWith(input.EducationMediumStageIds);
@@ -52,7 +61,7 @@ public partial class AttendanceRegisterRowReader
 				: [];
 			employee.AssignedStageIds = stages;
 			employee.EducationMediumStageId = input.EducationMediumStageId ??
-				stages.Select(stageId => (Guid?)stageId).FirstOrDefault();
+				stages.Select(stageId => (Guid?) stageId).FirstOrDefault();
 		}
 
 		return input.EducationMediumStageIds.Count == 0

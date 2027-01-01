@@ -3,7 +3,7 @@ module: hr
 domain: architecture
 content_type: Reference
 status: canonical
-updated_on: 2026-12-31
+updated_on: 2027-01-01
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -67,6 +67,8 @@ Activation prepares the school access and register services before the larger ed
 After the listener starts on multicore hosts, MVC prepares the session, year list, scope hierarchy and grouped register action descriptors and binders without invoking them.
 The summary runs in a read-only unit of work with the same school and soft-delete filters.
 Each request checks current access and resolves the authorized roster before computing totals or paging.
+For school-wide summaries without a single stage filter, the [register lookup](../../../src/ShikshaMitra.Application/HR/AttendanceAndLeaves/AttendanceRegister/AttendanceRegisterLookupReader.cs) checks assigned stages against the selected year through their visible medium and board in one directory query.
+Staff without a matching stage remain eligible for the unfiltered roster, and a punch can supply a stage only if it still matches the live assignments and filters.
 After the summary model is selected, expanding a single employee reuses its read-only mappings for attendance, approved leave and dated shifts.
 The expansion still resolves the full user scope and reads the current school time zone.
 Whole-roster detail, detail before model selection, ungrouped requests and calls inside a transaction retain the regular context.

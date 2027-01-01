@@ -4,11 +4,13 @@ using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.ProfessionalManagement;
 using ShikshaMitra.HR.Reports;
 using ShikshaMitra.Security.Permissions;
 using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.Students;
 using ShikshaMitra.Students.Portal;
+using ShikshaMitra.TenantSettings.SchoolIdentity;
 using Volo.Abp.Identity;
 using Xunit;
 
@@ -37,8 +39,10 @@ public class EmployeeDirectoryModel_Tests
 			typeof(IdentitySecurityLog), typeof(IdentitySession), typeof(IdentityUserToken), typeof(IdentityUserPasswordHistory),
 			typeof(Student), typeof(StudentPortalAccountLink), typeof(StudentAppAccessRestriction), typeof(UserPermissionDeny)];
 		foreach (var type in identity) Assert.NotNull(authentication.Model.FindEntityType(type));
-		Type[] staff = [typeof(IdentityUser), typeof(IdentityRole), typeof(IdentityUserRole), typeof(UserScopeAssignment), typeof(Employee)];
+		Type[] staff = [typeof(IdentityUser), typeof(IdentityRole), typeof(IdentityUserRole), typeof(UserScopeAssignment), typeof(Employee),
+			typeof(SchoolIdentityProfile), typeof(SchoolIdentityAsset), typeof(AppraisalCycle), typeof(StaffAppraisal)];
 		foreach (var type in staff) Assert.NotNull(directory.Model.FindEntityType(type));
+		Assert.Null(directory.Model.FindEntityType(typeof(SchoolIdentityRevision)));
 
 		VerifyMappings(ordinary.Model, authentication.Model, nameof(AuthenticationDbContext));
 		VerifyMappings(ordinary.Model, directory.Model, nameof(EmployeeDirectoryDbContext));

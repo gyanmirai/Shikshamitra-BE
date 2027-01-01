@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using ShikshaMitra.HR.Employees;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.DependencyInjection;
@@ -13,6 +14,26 @@ namespace ShikshaMitra.TenantSettings.SchoolIdentity;
 public class SchoolIdentityReadService(IRepository<SchoolIdentityProfile, Guid> profiles,
 	IRepository<SchoolIdentityAsset, Guid> assets) : ApplicationService, ITransientDependency
 {
+	// Only school defaults are visible in the header. Never resolve scoped overrides or signatures here.
+	internal async Task<(SchoolIdentityAsset? Logo, SchoolIdentityAsset? Banner)> ReadBrandingAssetsAsync()
+	{
+		if (CurrentTenant.Id is not Guid school) throw new BusinessException(SchoolIdentityErrorCodes.InvalidContext);
+		var directory = LazyServiceProvider.LazyGetRequiredService<IEmployeeDirectoryReader<SchoolIdentityProfile>>();
+		var profile = await AsyncExecuter.SingleOrDefaultAsync((await directory.GetQueryableAsync())
+			.Where(x => x.TenantId == school && x.ScopeKey == "school"));
+		var defaults = profile?.Choices;
+		var logo = SchoolIdentityResolver.Resolve(SchoolIdentityAssetKind.Logo, defaults, null, null).Selection;
+		var banner = SchoolIdentityResolver.Resolve(SchoolIdentityAssetKind.Banner, defaults, null, null).Selection;
+		if (logo.Mode != SchoolIdentityAssetMode.Custom && banner.Mode != SchoolIdentityAssetMode.Custom)
+			return (null, null);
+
+		var files = LazyServiceProvider.LazyGetRequiredService<IEmployeeDirectoryReader<SchoolIdentityAsset>>();
+		var selected = await files.GetListAsync(x => x.TenantId == school && (x.Id == logo.AssetId || x.Id == banner.AssetId));
+		SchoolIdentityAsset? Resolve(SchoolIdentitySelection choice) => choice.Mode != SchoolIdentityAssetMode.Custom
+			? null : selected.Find(x => x.Id == choice.AssetId) ?? throw new BusinessException(SchoolIdentityErrorCodes.AssetMissing);
+		return (Resolve(logo), Resolve(banner));
+	}
+
 	public async Task<SchoolIdentityProfile?> FindAsync(Guid? boardId, Guid? mediumId, Guid? organizationId = null)
 	{
 		var key = SchoolIdentityProfile.Key(boardId, mediumId, organizationId);

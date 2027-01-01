@@ -18,6 +18,10 @@ Contracts define data transfer objects, application services orchestrate workflo
 Employee directory reads apply visibility and filters, page in the database, then project display scalars through `EmployeeSearchProjection.Summary` before materialization.
 [EmployeeDirectoryDbContext](../../../src/ShikshaMitra.EntityFrameworkCore/EntityFrameworkCore/EmployeeDirectoryDbContext.cs) owns read-only staff and scope queries.
 Use the same provider for an employee query and its assignment subquery so the database can enforce visibility before paging.
+Appraisal reminders and the dashboard appraisal summary use the directory for live employee links, active years, cycles, reviews and scoped staff.
+They reuse the same review visibility rules as the appraisal workspace.
+The account, permission, assignment and ambiguous employee link checks still run when there are no reviews.
+Keep these mappings out of the separate salary editor model.
 Business queries such as HR notification recipients join staff to the generic user and role repositories on the main context.
 [AuthenticationDbContext](../../../src/ShikshaMitra.EntityFrameworkCore/EntityFrameworkCore/AuthenticationDbContext.cs) serves identity and login checks independently of staff reads.
 Both contexts use the same school connection and unit of work as the main application context, which owns migrations.

@@ -28,6 +28,10 @@ TL;DR: ABP Tenant remains the tenant aggregate; a host-owned history records acc
 ## Data and caching
 
 IsActive and InstituteName are mapped tenant extensions.
+After verifying the authenticated school, `MultiTenancyAppService` reads that school's details through `ITenantLookupRepository`.
+The school-only list uses the same query and ABP tenant DTO mapping.
+Connection strings are unnecessary for these responses.
+Host administration and writes keep the tenant management repository.
 TenantStatusChanges is host-owned, so TargetTenantId deliberately does not implement an IMultiTenant filter key.
 TenantActivityStore preserves ordinary cached tenant configuration and refreshes status for each explicit asynchronous lookup by ID or name.
 TenantConnectionStringResolver reads the same ABP configuration for database routing without opening a host unit of work to check activity on every repository call.

@@ -6,9 +6,12 @@ using ShikshaMitra.Academic.ClassTeacher;
 using ShikshaMitra.Employees;
 using ShikshaMitra.EntityFrameworkCore.Configurations;
 using ShikshaMitra.EntityFrameworkCore.HR.Employees;
+using ShikshaMitra.EntityFrameworkCore.HR.ProfessionalManagement;
 using ShikshaMitra.EntityFrameworkCore.HR.WorkShifts;
 using ShikshaMitra.EntityFrameworkCore.Security.UserScope;
+using ShikshaMitra.EntityFrameworkCore.TenantSettings.SchoolIdentity;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.ProfessionalManagement;
 using ShikshaMitra.TenantSettings;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using ShikshaMitra.TenantSettings.Divisions;
@@ -16,6 +19,7 @@ using ShikshaMitra.TenantSettings.EducationBoards;
 using ShikshaMitra.TenantSettings.EducationMediums;
 using ShikshaMitra.TenantSettings.RoomsManagement.Buildings;
 using ShikshaMitra.TenantSettings.RoomsManagement.Rooms;
+using ShikshaMitra.TenantSettings.SchoolIdentity;
 using ShikshaMitra.TenantSettings.RoomsManagement.RoomTypes;
 using ShikshaMitra.TenantSettings.Standards;
 using Volo.Abp.Data;
@@ -32,7 +36,18 @@ public class EmployeeDirectoryDbContext(DbContextOptions<EmployeeDirectoryDbCont
 	protected override void OnModelCreating(ModelBuilder builder)
 	{
 		ConfigureDirectory(builder);
+		// Header reads share the directory. Keep them out of the separate salary editor model.
+		builder.Entity<SchoolIdentityProfile>();
+		builder.Entity<SchoolIdentityAsset>();
+		builder.Entity<AppraisalCycle>();
+		builder.Entity<StaffAppraisal>();
 		base.OnModelCreating(builder);
+		// ABP configures nullable tenant IDs. Apply required tenant keys after its filters.
+		builder.ApplyConfiguration(new SchoolIdentityProfileConfiguration());
+		builder.ApplyConfiguration(new SchoolIdentityAssetConfiguration());
+		var appraisal = new AppraisalConfiguration();
+		appraisal.Configure(builder.Entity<AppraisalCycle>());
+		appraisal.Configure(builder.Entity<StaffAppraisal>());
 		ScopedModelFilters.Verify(builder);
 	}
 

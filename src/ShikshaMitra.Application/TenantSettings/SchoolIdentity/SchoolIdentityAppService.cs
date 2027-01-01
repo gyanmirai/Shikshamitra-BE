@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
+using ShikshaMitra.HostTenants;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Auditing;
@@ -30,7 +31,7 @@ public partial class SchoolIdentityAppService(
 	SchoolIdentityReadService reader,
 	Lazy<SchoolIdentityDocumentService> documents,
 	Lazy<IRepository<IdentityUser, Guid>> identityUsers,
-	ITenantRepository tenants) : ApplicationService, ISchoolIdentityAppService
+	ITenantLookupRepository tenants) : ApplicationService, ISchoolIdentityAppService
 {
 	public async Task<SchoolIdentityProfileDto> GetAsync(SchoolIdentityContextDto input)
 	{
@@ -155,31 +156,33 @@ public partial class SchoolIdentityAppService(
 		return new() { Content = await blobs.Value.GetAllBytesAsync(asset.BlobName), ContentType = asset.ContentType, FileName = asset.FileName };
 	}
 
-	public async Task<SchoolBrandingDto> GetBrandingAsync()
+	private async Task<(Tenant School, SchoolIdentityAsset? Logo, SchoolIdentityAsset? Banner)> ReadBrandingAsync()
 	{
 		if (!CurrentUser.IsAuthenticated) throw new AbpAuthorizationException();
 		await access.EnsureAsync(null, null);
-		var profile = await reader.ReadAsync(null, null, null, signature: false);
-		var tenant = await tenants.GetAsync(CurrentTenant.Id!.Value);
+		var tenant = await tenants.GetAsync(CurrentTenant.Id!.Value, includeDetails: false);
+		var (logo, banner) = await reader.ReadBrandingAssetsAsync();
+		return (tenant, logo, banner);
+	}
+
+	public async Task<SchoolBrandingDto> GetBrandingAsync()
+	{
+		var (tenant, logo, banner) = await ReadBrandingAsync();
 		var branding = InstituteBranding.Read(tenant);
-		branding.Logo = BrandingAsset(profile.Effective["logo"]);
-		branding.Banner = BrandingAsset(profile.Effective["banner"]);
+		branding.Logo = BrandingAsset(logo);
+		branding.Banner = BrandingAsset(banner);
 		return branding;
 	}
 
-	private static SchoolBrandingAssetDto? BrandingAsset(SchoolIdentityEffectiveAssetDto effective)
-	{
-		var asset = effective.Selection.Mode == SchoolIdentityAssetMode.Custom ? effective.Asset : null;
-		return asset == null ? null : new() { Id = asset.Id, ContentType = asset.ContentType, Width = asset.Width, Height = asset.Height };
-	}
+	private static SchoolBrandingAssetDto? BrandingAsset(SchoolIdentityAsset? asset) =>
+		asset == null ? null : new() { Id = asset.Id, ContentType = asset.ContentType, Width = asset.Width, Height = asset.Height };
 
 	public async Task<SchoolBrandingImageDto?> GetBrandingAssetAsync(SchoolIdentityAssetKind kind, string? ifNoneMatch = null)
 	{
 		if (kind is not (SchoolIdentityAssetKind.Logo or SchoolIdentityAssetKind.Banner)) throw new AbpAuthorizationException();
-		var branding = await GetBrandingAsync();
-		var selected = kind == SchoolIdentityAssetKind.Logo ? branding.Logo : branding.Banner;
-		if (selected == null) return null;
-		var asset = await assets.GetAsync(selected.Id);
+		var (_, logo, banner) = await ReadBrandingAsync();
+		var asset = kind == SchoolIdentityAssetKind.Logo ? logo : banner;
+		if (asset == null) return null;
 		if (asset.TenantId != CurrentTenant.Id || asset.Kind != kind) throw new AbpAuthorizationException();
 		var tag = $"\"{CurrentTenant.Id:N}-{asset.Id:N}\"";
 		if (ifNoneMatch?.Split(',').Select(value => value.Trim()).Any(value => value == "*" || value == tag || value == "W/" + tag) == true)

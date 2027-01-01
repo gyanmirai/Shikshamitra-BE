@@ -36,7 +36,9 @@ public class AppraisalAccess(ICurrentUser currentUser, ICurrentTenant currentTen
 	IRepository<Employee, Guid> employees, IAsyncQueryableExecuter queryer,
 	IRepository<IdentityUser, Guid> accounts, AdminPermissionAccess permissionRoles, IUserPermissionDenyStore denies) : ITransientDependency
 {
-	public async Task<AppraisalActor> GetActorAsync()
+	public Task<AppraisalActor> GetActorAsync() => GetActorAsync(employees);
+
+	internal async Task<AppraisalActor> GetActorAsync(IReadOnlyRepository<Employee, Guid> staff)
 	{
 		if (currentTenant.Id is not Guid tenantId || currentUser.Id is not Guid userId)
 			throw new AbpAuthorizationException();
@@ -51,7 +53,7 @@ public class AppraisalAccess(ICurrentUser currentUser, ICurrentTenant currentTen
 
 		var scope = await scopes.GetUserScopeAsync(userId);
 		employeeScope.EnsureHasConcreteHrAccess(scope, "staff appraisal");
-		var links = await queryer.ToListAsync((await employees.GetQueryableAsync())
+		var links = await queryer.ToListAsync((await staff.GetQueryableAsync())
 			.Where(e => e.TenantId == tenantId && e.UserId == userId && e.EmployeeStatusType == EmployeeStatusType.Active)
 			.Select(e => (Guid?)e.Id).Take(2));
 		if (links.Count > 1) throw new AbpAuthorizationException();
@@ -59,8 +61,11 @@ public class AppraisalAccess(ICurrentUser currentUser, ICurrentTenant currentTen
 	}
 
 	public async Task<IQueryable<Employee>> ScopedEmployeesAsync(AppraisalActor actor, Guid yearId, bool includeDeparted = false) =>
-		(await employeeScope.BuildScopedEmployeeQueryAsync(actor.Scope, new HrEmployeeScopeOptions { AcademicYearId = yearId }))
-			.Where(e => e.TenantId == actor.TenantId && e.UserId.HasValue &&
+		LinkedEmployees(actor, await employeeScope.BuildScopedEmployeeQueryAsync(actor.Scope,
+			new HrEmployeeScopeOptions { AcademicYearId = yearId }), includeDeparted);
+
+	internal static IQueryable<Employee> LinkedEmployees(AppraisalActor actor, IQueryable<Employee> staff, bool includeDeparted) =>
+		staff.Where(e => e.TenantId == actor.TenantId && e.UserId.HasValue &&
 				(e.EmployeeStatusType == EmployeeStatusType.Active || (includeDeparted &&
 					(e.EmployeeStatusType == EmployeeStatusType.Left || e.EmployeeStatusType == EmployeeStatusType.Retired))));
 

@@ -1,4 +1,9 @@
 using System;
+using System.Collections.Concurrent;
+using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore.Metadata;
+using ShikshaMitra.HR.Reports;
+using ShikshaMitra.Infrastructure.Data;
 using System.Linq;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.HR.Dashboard;
@@ -74,7 +79,21 @@ public partial class AppraisalApi_Tests
 		dashboard.Appraisal!.PendingCount.ShouldBe(1);
 		dashboard.Appraisal.OverdueCount.ShouldBe(1);
 		var deadlines = Root + "/deadlines";
-		(await staff.GetFromJsonAsync<AppraisalDeadlineDto[]>(deadlines))!.Single().Overdue.ShouldBe(1);
+		var context = factory.Services.GetRequiredService<IHttpContextAccessor>();
+		var models = new ConcurrentQueue<IModel>();
+		using (var reads = new SelectCommandCapture(string.Empty)
+		{
+			OnModel = model =>
+			{
+				if (context.HttpContext?.Request.Path == deadlines) models.Enqueue(model);
+			}
+		})
+		{
+			(await staff.GetFromJsonAsync<AppraisalDeadlineDto[]>(deadlines))!.Single().Overdue.ShouldBe(1);
+			(await stranger.GetFromJsonAsync<AppraisalDeadlineDto[]>(deadlines))!.ShouldBeEmpty();
+		}
+		models.ShouldContain(model => model.FindEntityType(typeof(StaffAppraisal)) != null);
+		foreach (var model in models.Distinct()) model.FindEntityType(typeof(HrReportRun)).ShouldBeNull();
 		(await reviewer.GetFromJsonAsync<AppraisalDeadlineDto[]>(deadlines))!.ShouldBeEmpty();
 		var id = (await ListAsync(staff, school)).Items.Single().Id;
 		await PostAsync(staff, $"/reviews/{id}/reflect", new { expectedRevision = 1, reflection = "Term reflection" });

@@ -61,7 +61,7 @@ public class MultiTenancyAppService : TenantAppService
 		}
 
 		CheckAuthenticatedTenantUser();
-		var currentTenant = await base.GetAsync(tenantId.Value);
+		var currentTenant = await ReadCurrentSchoolAsync(tenantId.Value);
 		return new PagedResultDto<TenantDto>(1, new[] { currentTenant });
 	}
 
@@ -110,13 +110,18 @@ public class MultiTenancyAppService : TenantAppService
 		if (tenantId == id)
 		{
 			CheckAuthenticatedTenantUser();
-		}
-		else
-		{
-			await CheckTenantViewPermissionAsync();
+			return await ReadCurrentSchoolAsync(id);
 		}
 
+		await CheckTenantViewPermissionAsync();
 		return await base.GetAsync(id);
+	}
+
+	// Use the same live tenant mapping as ABP without opening the application write context.
+	private async Task<TenantDto> ReadCurrentSchoolAsync(Guid id)
+	{
+		var lookup = LazyServiceProvider.LazyGetRequiredService<ITenantLookupRepository>();
+		return ObjectMapper.Map<Tenant, TenantDto>(await lookup.GetAsync(id, includeDetails: false));
 	}
 
 	public override async Task DeleteAsync(Guid id)

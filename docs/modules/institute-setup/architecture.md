@@ -15,6 +15,15 @@ Controllers expose Institute Setup routes, while application services and domain
 Shared academic setup and room-management tables use the `academic_` prefix.
 See [academic performance and table naming](../examination/references/academic-performance-and-table-prefix.md) for the complete ownership boundary and migration deployment/rollback procedure.
 
+## School branding
+
+The signed-in header reads the current school through the tenant lookup repository.
+The read-only directory resolves the school default logo and banner together, with explicit tenant filters on the profile and assets.
+School branding excludes scoped overrides and signatures.
+Missing custom assets still fail the read.
+Image requests validate the selected kind and tenant before checking the ETag or opening a blob.
+Profile editing, document rendering and history retain the full school identity reader.
+
 ## Reports ownership
 
 `TenantSettings/Reports` owns contracts, permission constants, the export aggregate, catalogue, row readers, projection validation, scoped access, AI planner/approval, files and background generation. EF maps `InstituteReportJob` to `AppInstituteReportJobs` independently from legacy Academic/HR jobs. The HTTP host registers the hourly `InstituteReportRetentionWorker`.

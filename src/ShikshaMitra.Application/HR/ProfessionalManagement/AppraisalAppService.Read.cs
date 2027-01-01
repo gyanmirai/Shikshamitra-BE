@@ -3,6 +3,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using ShikshaMitra.Common;
+using ShikshaMitra.HR.Employees;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Authorization;
@@ -32,14 +33,21 @@ public partial class AppraisalAppService
 	private async Task<IQueryable<ReviewRow>> VisibleAsync(AppraisalActor actor, Guid yearId, bool includeHistory = false)
 	{
 		var staff = await access.ScopedEmployeesAsync(actor, yearId, includeHistory && actor.Can(Permissions.Manage));
-		var people = (await employees.GetQueryableAsync()).Where(e => e.TenantId == actor.TenantId);
+		return Visible(actor, yearId, staff, await employees.GetQueryableAsync(),
+			await reviews.GetQueryableAsync(), await cycles.GetQueryableAsync());
+	}
+
+	private static IQueryable<ReviewRow> Visible(AppraisalActor actor, Guid yearId, IQueryable<Employee> staff,
+		IQueryable<Employee> employees, IQueryable<StaffAppraisal> reviews, IQueryable<AppraisalCycle> cycles)
+	{
+		var people = employees.Where(e => e.TenantId == actor.TenantId);
 		var contributorKey = AppraisalInvitation.Key(actor.EmployeeId, actor.UserId);
 		var self = actor.Can(Permissions.Self);
 		var review = actor.Can(Permissions.Review);
 		var manage = actor.Can(Permissions.Manage);
 		var resolve = actor.Can(Permissions.Resolve);
-		return from r in await reviews.GetQueryableAsync()
-			   join c in await cycles.GetQueryableAsync() on r.CycleId equals c.Id
+		return from r in reviews
+			   join c in cycles on r.CycleId equals c.Id
 			   join e in staff on r.EmployeeId equals e.Id
 			   join named in people on r.ReviewerId equals named.Id into reviewers
 			   from reviewer in reviewers.DefaultIfEmpty()

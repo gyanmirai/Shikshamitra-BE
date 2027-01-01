@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
@@ -6,9 +7,12 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Npgsql;
 using ShikshaMitra.HostTenants;
+using ShikshaMitra.HR.Reports;
 using ShikshaMitra.Infrastructure.Auth;
+using ShikshaMitra.Infrastructure.Data;
 using ShikshaMitra.TenantSettings.SchoolIdentity;
 using Shouldly;
 using Volo.Abp.Identity;
@@ -102,7 +106,18 @@ public class SchoolIdentityPostgresApi_Tests
 		await using var factory = new SchoolIdentityPostgresFactory();
 		using var first = await NewSchoolAsync(factory);
 		using var second = await NewSchoolAsync(factory);
-		(await first.GetAsync(Url + "/branding/logo")).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+		var schoolId = first.DefaultRequestHeaders.GetValues(TestAuthHandler.TestTenantIdHeader).Single();
+		var models = new ConcurrentQueue<IModel>();
+		using (var reads = new SelectCommandCapture(string.Empty, new NpgsqlConnectionStringBuilder(factory.ConnectionString).Database)
+			{ OnModel = models.Enqueue })
+		{
+			var tenant = await first.GetFromJsonAsync<JsonElement>($"/api/multi-tenancy/tenants/{schoolId}");
+			tenant.GetProperty("id").GetGuid().ShouldBe(Guid.Parse(schoolId));
+			tenant.GetProperty("extraProperties").GetProperty("InstituteName").GetString().ShouldBe("Synthetic Identity School");
+			(await first.GetAsync(Url + "/branding/logo")).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+		}
+		models.ShouldContain(model => model.FindEntityType(typeof(SchoolIdentityProfile)) != null);
+		foreach (var model in models.Distinct()) model.FindEntityType(typeof(HrReportRun)).ShouldBeNull();
 		(await first.GetAsync(Url + "/branding/banner")).StatusCode.ShouldBe(HttpStatusCode.NoContent);
 		foreach (var suffix in new[] { "0", "1", "2", "signature", "invalid" })
 			(await first.GetAsync(Url + "/branding/" + suffix)).StatusCode.ShouldBe(HttpStatusCode.NotFound);

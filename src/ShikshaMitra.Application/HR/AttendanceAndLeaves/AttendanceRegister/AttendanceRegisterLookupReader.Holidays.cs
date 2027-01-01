@@ -80,7 +80,7 @@ public partial class AttendanceRegisterLookupReader
 
 		// Only the selected employee expansion supplies a fresh shared holiday proof.
 		if (common != null && distinctEmployeeIds is [var employee] &&
-			await services.LazyGetRequiredService<IAttendanceRegisterPolicyReader>().TryReadUniformAsync(start, end) is { } uniform)
+			await services.LazyGetRequiredService<IAttendanceRegisterPolicyReader>().TryReadUniformAsync(employee, start, end) is { } uniform)
 		{
 			var weeklyOffs = uniform.Calendar.GetCustomWeeklyOffs();
 			foreach (var date in dateList)

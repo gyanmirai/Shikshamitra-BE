@@ -24,7 +24,7 @@ public class TakeAttendanceDayReader(
 	StaffHolidayReader staffHolidays,
 	HrEmployeeScopeQueryService hrEmployeeScopeQueryService,
 	EmployeeShiftResolver shiftResolver,
-	AttendanceCaptureModeLookupResolver captureModeLookupResolver,
+	AttendanceCaptureModeReadLookupReader captureModes,
 	HrSchoolClock schoolClock,
 	IAsyncQueryableExecuter asyncExecuter)
 	: ITransientDependency
@@ -164,7 +164,7 @@ public class TakeAttendanceDayReader(
 			var leaveByEmployee = approvedLeaves.GroupBy(l => l.EmployeeId)
 				.ToDictionary(g => g.Key, g => g.OrderBy(l => l.HalfDay).ThenBy(l => l.StartDate).ThenBy(l => l.LeaveId).First());
 			var shifts = await shiftResolver.ForDateAsync(ids, dateOnly);
-			var captureRules = await captureModeLookupResolver.ResolveForDateOrDefaultAsync(ids, dateOnly);
+			var captureRules = await captureModes.ResolveForDateAsync(ids, dateOnly);
 
 			response.Items = TakeAttendanceDayProjection.BuildRows(employees, attendanceByEmployee, leaveByEmployee,
 				shifts, captureRules, date, holidayByEmployee);

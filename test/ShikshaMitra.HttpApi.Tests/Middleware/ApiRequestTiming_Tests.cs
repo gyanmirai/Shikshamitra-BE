@@ -87,6 +87,8 @@ public class ApiRequestTiming_Tests
 		Record<IBookAppService>();
 		Record<ILibraryMemberAppService>();
 		Record<IAttendanceRegisterAppService>();
+		Record<AttendanceRegisterTimingReader>();
+		Record<ITakeAttendanceAppService>();
 		Record<INotificationInboxAppService>();
 		Record<IPayrollPreviewRunAppService>();
 		Record<IHrReportingWorkspaceAppService>();
@@ -106,6 +108,7 @@ public class ApiRequestTiming_Tests
 		{
 			typeof(AcademicYearAppService), typeof(UserScopeAppService), typeof(IAttendanceRegisterAppService),
 			typeof(ILibraryDashboardAppService), typeof(IBookAppService), typeof(ILibraryMemberAppService),
+			typeof(AttendanceRegisterTimingReader),
 			typeof(INotificationInboxAppService), typeof(IPayrollPreviewRunAppService),
 			typeof(IHrReportingWorkspaceAppService), typeof(IHrTableExportAppService), typeof(IAdmissionInquiryAppService)
 		});
@@ -134,7 +137,6 @@ public class ApiRequestTiming_Tests
 		var templates = Substitute.For<ISalaryTemplateAppService, IDisposable>();
 		var configuration = Substitute.For<IEsiConfigurationAppService, IDisposable>();
 		var impact = Substitute.For<IEsiStatutoryAppService, IDisposable>();
-		var attendance = Substitute.For<ITakeAttendanceAppService, IDisposable>();
 		var settings = Substitute.For<SettingManagementDbContext>(new DbContextOptionsBuilder<SettingManagementDbContext>().UseNpgsql().Options);
 		var access = Substitute.For<AccessReadDbContext>(new DbContextOptionsBuilder<AccessReadDbContext>().UseNpgsql().Options);
 		var dbOptions = new DbContextOptionsBuilder<ShikshaMitraDbContext>().UseNpgsql().Options;
@@ -221,7 +223,6 @@ public class ApiRequestTiming_Tests
 			.AddScoped(_ => templates)
 			.AddScoped(_ => configuration)
 			.AddScoped(_ => impact)
-			.AddScoped(_ => attendance)
 			.AddScoped<IAttendanceRegisterAppService>(_ => register)
 			.AddScoped<IPayrollPreviewRunAppService>(_ =>
 			{
@@ -318,7 +319,7 @@ public class ApiRequestTiming_Tests
 		inquiries.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
 		applications.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
 		var staffServices = new object[] { history, activation, options, profile, coverage, rules,
-			staff, templates, configuration, impact, attendance };
+			staff, templates, configuration, impact };
 		foreach (var service in staffServices)
 			service.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
 		Received.InOrder(() =>
@@ -338,7 +339,6 @@ public class ApiRequestTiming_Tests
 			((IDisposable)templates).Dispose();
 			((IDisposable)configuration).Dispose();
 			((IDisposable)impact).Dispose();
-			((IDisposable)attendance).Dispose();
 			if (Environment.ProcessorCount > 1)
 			{
 				((IDisposable)inbox).Dispose();

@@ -1131,19 +1131,27 @@ public class AttendanceRegisterApi_Tests(ShikshaMitraApiTestFactory factory) : A
 		await deniedList.ShouldRejectAsync("HR:Attendance:020306", HttpStatusCode.Forbidden);
 	}
 
-	[Fact]
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
 	[TestTier(TestTraits.Tiers.Critical)]
-	public async Task School_wide_summary_rechecks_year_assignments_before_displaying_a_punch_stage()
+	public async Task School_wide_register_rechecks_year_assignments_before_displaying_a_punch_stage(bool includeDays)
 	{
 		var day = SeededAttendanceCalendar.WorkingDay;
 		var (employee, stages) = await SeedMultiStageAttendanceAsync(day);
 		var query = $"{RegisterUrl}/grouped?employeeId={employee.Id}&startDate={day:yyyy-MM-dd}&endDate={day:yyyy-MM-dd}" +
-			$"&academicYearId={stages.AcademicYearId}&includeDays=false";
+			$"&academicYearId={stages.AcademicYearId}&includeDays={includeDays}";
 
 		var before = (await Client.GetFromJsonAsync<GroupedAttendanceRegisterResponse>(query, JsonOptions))!.Items.Single();
 		before.EducationMediumStageId.ShouldBe(stages.CurrentYearStageId);
 		before.EducationMediumStageName.ShouldBe(stages.CurrentYearStageName);
-		before.Days.ShouldBeEmpty();
+		if (includeDays)
+		{
+			var punch = Assert.Single(before.Days);
+			punch.EducationMediumStageId.ShouldBe(stages.CurrentYearStageId);
+			punch.EducationMediumStageName.ShouldBe(stages.CurrentYearStageName);
+		}
+		else before.Days.ShouldBeEmpty();
 
 		await ClearEmployeeOrganizationAssignmentsAsync(employee.Id);
 		await AssignEmployeeToStageAsync(employee.Id, stages.OtherYearStageId);
@@ -1153,6 +1161,12 @@ public class AttendanceRegisterApi_Tests(ShikshaMitraApiTestFactory factory) : A
 		after.EducationMediumStageId.ShouldBeNull();
 		after.EducationMediumStageName.ShouldBeNull();
 		after.Present.ShouldBe(1);
+		if (includeDays)
+		{
+			var punch = Assert.Single(after.Days);
+			punch.EducationMediumStageId.ShouldBeNull();
+			punch.EducationMediumStageName.ShouldBeNull();
+		}
 	}
 
 	[Fact]

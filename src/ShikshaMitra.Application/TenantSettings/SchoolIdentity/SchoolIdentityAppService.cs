@@ -24,12 +24,12 @@ namespace ShikshaMitra.TenantSettings.SchoolIdentity;
 [RemoteService(false)]
 public partial class SchoolIdentityAppService(
 	Lazy<IRepository<SchoolIdentityProfile, Guid>> profiles,
-	IRepository<SchoolIdentityAsset, Guid> assets,
+	Lazy<IRepository<SchoolIdentityAsset, Guid>> assets,
 	Lazy<IRepository<SchoolIdentityRevision, Guid>> revisions,
 	Lazy<IBlobContainer> blobs,
 	Lazy<IPermissionChecker> permissionChecker,
 	SchoolIdentityScopeAccess access,
-	SchoolIdentityReadService reader,
+	Lazy<SchoolIdentityReadService> reader,
 	Lazy<SchoolIdentityDocumentService> documents,
 	Lazy<IRepository<IdentityUser, Guid>> identityUsers,
 	ITenantLookupRepository tenants,
@@ -39,7 +39,7 @@ public partial class SchoolIdentityAppService(
 	{
 		await AuthorizationService.CheckAsync(SchoolIdentityPermissions.View);
 		var year = await access.EnsureAsync(input.BoardId, input.MediumId, organizationId: input.OrganizationId);
-		var result = await reader.ReadAsync(input.BoardId, input.MediumId, year,
+		var result = await reader.Value.ReadAsync(input.BoardId, input.MediumId, year,
 			await permissionChecker.Value.IsGrantedAsync(SchoolIdentityPermissions.AccessSignature), organizationId: input.OrganizationId);
 		result.CanManage = await permissionChecker.Value.IsGrantedAsync(input.BoardId.HasValue
 			? SchoolIdentityPermissions.ManageOverrides : SchoolIdentityPermissions.ManageDefaults)
@@ -53,13 +53,13 @@ public partial class SchoolIdentityAppService(
 		await AuthorizationService.CheckAsync(input.BoardId.HasValue ? SchoolIdentityPermissions.ManageOverrides : SchoolIdentityPermissions.ManageDefaults);
 		if (input.Choices == null) throw new BusinessException(SchoolIdentityErrorCodes.InvalidSelection);
 		var year = await access.EnsureAsync(input.BoardId, input.MediumId, manage: true, organizationId: input.OrganizationId);
-		var profile = await reader.FindAsync(input.BoardId, input.MediumId, input.OrganizationId);
+		var profile = await reader.Value.FindAsync(input.BoardId, input.MediumId, input.OrganizationId);
 		if (profile == null && input.ConcurrencyStamp != "") throw new AbpDbConcurrencyException();
 		if (profile != null && profile.ConcurrencyStamp != input.ConcurrencyStamp) throw new AbpDbConcurrencyException();
 		var original = profile?.Choices ?? new();
 		if (input.Choices.Signature != null) await AuthorizationService.CheckAsync(SchoolIdentityPermissions.AccessSignature);
 		var choices = await PrepareChoicesAsync(input.Choices, original);
-		await RetainAssetsAsync(choices, original);
+		await RetainAssetsAsync(choices, original, schoolDefault: !input.BoardId.HasValue);
 		if (profile == null)
 		{
 			profile = new(GuidGenerator.Create(), CurrentTenant.Id!.Value, year, input.BoardId, input.MediumId, input.OrganizationId);
@@ -75,21 +75,31 @@ public partial class SchoolIdentityAppService(
 		return await GetAsync(new() { BoardId = input.BoardId, MediumId = input.MediumId, OrganizationId = input.OrganizationId });
 	}
 
-	private async Task RetainAssetsAsync(SchoolIdentityChoices choices, SchoolIdentityChoices original, bool retain = true)
+	private async Task RetainAssetsAsync(SchoolIdentityChoices choices, SchoolIdentityChoices original, bool retain = true,
+		bool schoolDefault = false)
 	{
 		foreach (var kind in Enum.GetValues<SchoolIdentityAssetKind>())
 		{
 			var selection = choices.Get(kind);
 			if (selection.Mode != SchoolIdentityAssetMode.Custom) continue;
-			var asset = await assets.GetAsync(selection.AssetId!.Value);
+			var asset = await assets.Value.GetAsync(selection.AssetId!.Value);
 			if (asset.TenantId != CurrentTenant.Id || asset.Kind != kind) throw new BusinessException(SchoolIdentityErrorCodes.AssetInvalid);
 			if (!asset.IsRetained && asset.CreatorId != CurrentUser.Id) throw new AbpAuthorizationException();
 			if (original.Get(kind).AssetId != asset.Id)
 				await access.EnsureAsync(asset.EducationBoardId, asset.EducationMediumId, manage: !asset.IsRetained, organizationId: asset.OrganizationId);
 			if (retain)
 			{
+				// Prepare the immutable navigation copy once at first retention, never during a read or draft preview.
+				if (schoolDefault && kind == SchoolIdentityAssetKind.Logo && !asset.IsRetained &&
+					Math.Max(asset.Width, asset.Height) > SchoolNavigationLogo.Edge)
+				{
+					var originalBytes = await blobs.Value.GetAllBytesAsync(asset.BlobName);
+					var thumbnail = SchoolNavigationLogo.Render(originalBytes, asset.ContentType);
+					if (thumbnail.Length < originalBytes.Length)
+						await blobs.Value.SaveAsync(asset.BlobName + SchoolNavigationLogo.Variant, thumbnail, overrideExisting: false);
+				}
 				asset.Retain();
-				await assets.UpdateAsync(asset);
+				await assets.Value.UpdateAsync(asset);
 			}
 		}
 	}
@@ -104,14 +114,14 @@ public partial class SchoolIdentityAppService(
 		if (sourceYear == targetYear || input.SourceMediumId.HasValue != input.TargetMediumId.HasValue
 			|| input.SourceOrganizationId.HasValue != input.TargetOrganizationId.HasValue)
 			throw new BusinessException(SchoolIdentityErrorCodes.CopyContextInvalid);
-		var source = await reader.FindAsync(input.SourceBoardId, input.SourceMediumId, input.SourceOrganizationId);
+		var source = await reader.Value.FindAsync(input.SourceBoardId, input.SourceMediumId, input.SourceOrganizationId);
 		if (source == null) throw new BusinessException(SchoolIdentityErrorCodes.SourceOverrideMissing);
 		var result = await UpdateAsync(new()
 		{
 			BoardId = input.TargetBoardId, MediumId = input.TargetMediumId, OrganizationId = input.TargetOrganizationId,
 			ConcurrencyStamp = input.TargetConcurrencyStamp, Choices = SchoolIdentityMapping.Dto(source.Choices, true)
 		});
-		var target = await reader.FindAsync(input.TargetBoardId, input.TargetMediumId, input.TargetOrganizationId);
+		var target = await reader.Value.FindAsync(input.TargetBoardId, input.TargetMediumId, input.TargetOrganizationId);
 		await revisions.Value.InsertAsync(new(GuidGenerator.Create(), target!, $"Copied from profile {source.Id}"));
 		return result;
 	}
@@ -132,7 +142,7 @@ public partial class SchoolIdentityAppService(
 		var blobName = $"school-identity/{CurrentTenant.Id:N}/{id:N}";
 		await blobs.Value.SaveAsync(blobName, bytes, overrideExisting: false);
 		var asset = new SchoolIdentityAsset(id, CurrentTenant.Id!.Value, kind, blobName, name, type, bytes.LongLength, width, height, boardId, mediumId, organizationId);
-		await assets.InsertAsync(asset, autoSave: true);
+		await assets.Value.InsertAsync(asset, autoSave: true);
 		return SchoolIdentityMapping.Dto(asset);
 	}
 
@@ -140,11 +150,11 @@ public partial class SchoolIdentityAppService(
 	{
 		await AuthorizationService.CheckAsync(SchoolIdentityPermissions.View);
 		var year = await access.EnsureAsync(input.BoardId, input.MediumId, organizationId: input.OrganizationId);
-		var asset = await assets.GetAsync(id);
+		var asset = await assets.Value.GetAsync(id);
 		if (asset.TenantId != CurrentTenant.Id) throw new BusinessException(SchoolIdentityErrorCodes.AssetInvalid);
 		var signature = asset.Kind == SchoolIdentityAssetKind.Signature;
 		if (signature) await AuthorizationService.CheckAsync(SchoolIdentityPermissions.AccessSignature);
-		var profile = await reader.ReadAsync(input.BoardId, input.MediumId, year, signature, organizationId: input.OrganizationId);
+		var profile = await reader.Value.ReadAsync(input.BoardId, input.MediumId, year, signature, organizationId: input.OrganizationId);
 		var selectedId = profile.Choices.Signature?.AssetId;
 		var referenced = profile.Effective.Values.Any(x => x.Selection.AssetId == id)
 			|| profile.Choices.Logo.AssetId == id || profile.Choices.Banner.AssetId == id || selectedId == id;
@@ -167,7 +177,7 @@ public partial class SchoolIdentityAppService(
 		return branding;
 	}
 
-	private async Task<(Tenant, SchoolBrandingAssets)> ReadBrandingAsync()
+	private async Task<(Tenant, SchoolBrandingAssets)> ReadBrandingAsync(bool logoOnly = false)
 	{
 		if (!CurrentUser.IsAuthenticated) throw new AbpAuthorizationException();
 		await access.EnsureAsync(null, null);
@@ -176,25 +186,31 @@ public partial class SchoolIdentityAppService(
 		Tenant tenant;
 		using (CurrentTenant.Change(null))
 			tenant = await tenants.GetAsync(school, includeDetails: false, cancellationToken: token);
-		return (tenant, await brandingReader.ReadAsync(token));
+		return (tenant, await brandingReader.ReadAsync(token, logoOnly));
 	}
 
 	private static SchoolBrandingAssetDto? BrandingAsset(SchoolIdentityAsset? asset) =>
 		asset == null ? null : new() { Id = asset.Id, ContentType = asset.ContentType, Width = asset.Width, Height = asset.Height };
 
-	public async Task<SchoolBrandingImageDto?> GetBrandingAssetAsync(SchoolIdentityAssetKind kind, string? ifNoneMatch = null)
+	public async Task<SchoolBrandingImageDto?> GetBrandingAssetAsync(SchoolIdentityAssetKind kind, string? ifNoneMatch = null,
+		bool navigation = false)
 	{
 		if (kind is not (SchoolIdentityAssetKind.Logo or SchoolIdentityAssetKind.Banner)) throw new AbpAuthorizationException();
-		var (_, images) = await ReadBrandingAsync();
+		if (navigation && kind != SchoolIdentityAssetKind.Logo) throw new AbpAuthorizationException();
+		var (_, images) = await ReadBrandingAsync(navigation);
 		var asset = kind == SchoolIdentityAssetKind.Logo ? images.Logo : images.Banner;
 		if (asset == null) return null;
 		if (asset.TenantId != CurrentTenant.Id || asset.Kind != kind) throw new AbpAuthorizationException();
-		var tag = $"\"{CurrentTenant.Id:N}-{asset.Id:N}\"";
+		var variant = navigation ? SchoolNavigationLogo.Variant : "";
+		var tag = $"\"{CurrentTenant.Id:N}-{asset.Id:N}{variant}\"";
 		if (ifNoneMatch?.Split(',').Select(value => value.Trim()).Any(value => value == "*" || value == tag || value == "W/" + tag) == true)
 			return new() { ContentType = asset.ContentType, EntityTag = tag, NotModified = true };
 		// Uploaded assets are immutable; replacing an image creates a new asset ID.
-		return new() { Content = await blobs.Value.GetAllBytesAsync(asset.BlobName), ContentType = asset.ContentType,
-			EntityTag = tag };
+		var token = LazyServiceProvider.LazyGetRequiredService<ICancellationTokenProvider>().Token;
+		var content = navigation
+			? await brandingReader.ReadLogoContentAsync(asset, token)
+			: await blobs.Value.GetAllBytesAsync(asset.BlobName, token);
+		return new() { Content = content, ContentType = asset.ContentType, EntityTag = tag };
 	}
 
 	public async Task<SchoolIdentityAssetDownloadDto> PreviewAsync(SchoolIdentityPreviewDto input)
@@ -207,12 +223,12 @@ public partial class SchoolIdentityAppService(
 		{
 			await AuthorizationService.CheckAsync(input.BoardId.HasValue ? SchoolIdentityPermissions.ManageOverrides : SchoolIdentityPermissions.ManageDefaults);
 			await access.EnsureAsync(input.BoardId, input.MediumId, manage: true, organizationId: input.OrganizationId);
-			var original = (await reader.FindAsync(input.BoardId, input.MediumId, input.OrganizationId))?.Choices ?? new();
+			var original = (await reader.Value.FindAsync(input.BoardId, input.MediumId, input.OrganizationId))?.Choices ?? new();
 			if (input.Choices.Signature != null && !signature) throw new AbpAuthorizationException();
 			draft = await PrepareChoicesAsync(input.Choices, original);
 			await RetainAssetsAsync(draft, original, retain: false);
 		}
-		var profile = await reader.ReadAsync(input.BoardId, input.MediumId, year, signature, draft, input.OrganizationId);
+		var profile = await reader.Value.ReadAsync(input.BoardId, input.MediumId, year, signature, draft, input.OrganizationId);
 		var snapshot = SchoolIdentityDocumentService.Snapshot(profile, CurrentTenant.Id!.Value);
 		var images = await documents.Value.LoadAsync(snapshot);
 		return new() { Content = SchoolIdentityPreviewRenderer.Render(CurrentTenant.Name ?? "School", profile, images),

@@ -32,19 +32,20 @@ public partial class AttendanceRegisterRowReader
 		}
 
 		var employeeIds = employees.Select(x => x.EmployeeId).ToList();
-		// For school-wide summaries the year limits display stages, not the roster.
+		// Use the same visible parent chain for a school-wide summary and its employee expansion.
 		// Keep the assignment order and apply the year when selecting display IDs.
-		var summaryYear = input is GetGroupedAttendanceRegisterInput { IncludeDays: false, EducationMediumStageId: null }
+		var displayYear = input is GetGroupedAttendanceRegisterInput { EducationMediumStageId: null } grouped
+			&& (!grouped.IncludeDays || grouped.EmployeeId.HasValue)
 			&& HrUserScopeAccess.HasHrWideAccess(scope) ? input.AcademicYearId : null;
 		var stageLookup = await hrEmployeeScopeQueryService.BuildEmployeeStageLookupAsync(
-			employeeIds, summaryYear.HasValue ? null : input.AcademicYearId);
+			employeeIds, displayYear.HasValue ? null : input.AcademicYearId);
 		HashSet<Guid> displayStageIds;
 		if (input.EducationMediumStageId is Guid requestedStage)
 			displayStageIds = [requestedStage];
 		else
 		{
 			var assignedIds = stageLookup.Values.SelectMany(stages => stages).Distinct().ToList();
-			displayStageIds = summaryYear is Guid year
+			displayStageIds = displayYear is Guid year
 				? await Lookups.GetYearStageIdsAsync(assignedIds, year)
 				: await hrEmployeeScopeQueryService.ResolveAccessibleDisplayStagesAsync(assignedIds, scope);
 		}
@@ -89,9 +90,9 @@ public partial class AttendanceRegisterRowReader
 					academicYearId.HasValue && !input.EducationMediumStageId.HasValue
 			});
 
-		if (input.EmployeeId.HasValue)
+		if (input.EmployeeId is Guid employeeId)
 		{
-			employeeQuery = employeeQuery.Where(x => x.Id == input.EmployeeId);
+			employeeQuery = ForEmployee(employeeQuery, employeeId);
 		}
 		if (input.EmployeeGroup.HasValue)
 		{
@@ -116,6 +117,9 @@ public partial class AttendanceRegisterRowReader
 
 		return await asyncExecuter.ToListAsync(ProjectEmployees(employeeQuery));
 	}
+
+	internal static IQueryable<Employee> ForEmployee(IQueryable<Employee> employees, Guid employeeId) =>
+		employees.Where(x => x.Id == employeeId);
 
 	internal static IQueryable<EmployeeProjection> ProjectEmployees(IQueryable<Employee> employeeQuery) =>
 		employeeQuery.Select(x => new EmployeeProjection

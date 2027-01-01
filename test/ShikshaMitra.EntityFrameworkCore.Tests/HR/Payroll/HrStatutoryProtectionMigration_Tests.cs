@@ -60,7 +60,8 @@ public class HrStatutoryProtectionMigration_Tests
 		await db.Database.ExecuteSqlRawAsync(OldSchema);
 		var history = db.GetService<IHistoryRepository>();
 		await db.Database.ExecuteSqlRawAsync(history.GetCreateScript());
-		foreach (var id in db.Database.GetMigrations().TakeWhile(id => id != Migration))
+		foreach (var id in db.Database.GetMigrations().Where(id => id != Migration &&
+			id != HrStatutoryProtectionStorageMigration.EvidenceMigrationId))
 			await db.Database.ExecuteSqlRawAsync(history.GetInsertScript(new HistoryRow(id, "10.0.16")));
 
 		await db.Database.ExecuteSqlInterpolatedAsync($"""
@@ -95,9 +96,12 @@ public class HrStatutoryProtectionMigration_Tests
 		configuration[MaintenanceSetting] = "true";
 		await db.Database.ExecuteSqlRawAsync("""ALTER TABLE "HR_ReportRunPages" ADD CONSTRAINT "SimulatedFailure" CHECK (length("RowsJson"::text) < 20)""");
 		await Should.ThrowAsync<PostgresException>(migrator.MigrateAsync);
-		(await ScalarAsync<string>(connectionString, """SELECT "InsuranceNumber" FROM "AppEmployeeStatutoryEnrollments" """)).ShouldBe(Uan);
+		(await ProtectionRecovery.ScalarAsync<string>(connectionString, () => new("""SELECT "InsuranceNumber" FROM "AppEmployeeStatutoryEnrollments" """))).ShouldBe(Uan);
 		await db.Database.ExecuteSqlRawAsync("""ALTER TABLE "HR_ReportRunPages" DROP CONSTRAINT "SimulatedFailure" """);
 		await migrator.MigrateAsync();
+		await ProtectionRecovery.RestoreIfRequestedAsync(connection);
+		connectionString = connection.ConnectionString;
+		db.Database.SetConnectionString(connectionString);
 		(await db.Database.GetPendingMigrationsAsync()).ShouldBeEmpty();
 
 		var protection = new EmployeeFieldProtection(
@@ -105,31 +109,31 @@ public class HrStatutoryProtectionMigration_Tests
 			Environment.GetEnvironmentVariable("SHIKSHAMITRA_HR_LOOKUP_KEY"),
 			id => Environment.GetEnvironmentVariable($"SHIKSHAMITRA_HR_KEY_{id}"));
 
-		await VerifyEvidenceAsync("HR_PayrollRunItems", "EmployeeStateInsuranceNumber", "Run");
-		await VerifyEvidenceAsync("HR_PayrollRunItems", "StatutoryApplicationJson", "Run");
-		await VerifyEvidenceAsync("HR_SalarySlips", "EmployeeStateInsuranceNumber", "Slip");
-		await VerifyEvidenceAsync("HR_SalarySlips", "StatutoryApplicationJson", "Slip");
-		await VerifyEvidenceAsync("HR_PayslipCorrections", "OriginalSnapshotJson", "Correction");
-		await VerifyEvidenceAsync("HR_PayslipCorrections", "CandidateJson", "Correction");
-		await VerifyEvidenceAsync("HR_PayrollPreviewEmployees", "ItemJson", "Preview");
-		await VerifyEvidenceAsync("AppEmployeeStatutoryEnrollments", "InsuranceNumber", "Enrollment");
-		await VerifyEvidenceAsync("HR_ReportRuns", "ResultJson", "Report");
-		await VerifyEvidenceAsync("HR_ReportRunPages", "RowsJson", "Report");
+		await VerifyEvidenceAsync(() => new("SELECT \"EmployeeStateInsuranceNumber\" FROM \"HR_PayrollRunItems\""), "EmployeeStateInsuranceNumber", "Run");
+		await VerifyEvidenceAsync(() => new("SELECT \"StatutoryApplicationJson\" FROM \"HR_PayrollRunItems\""), "StatutoryApplicationJson", "Run");
+		await VerifyEvidenceAsync(() => new("SELECT \"EmployeeStateInsuranceNumber\" FROM \"HR_SalarySlips\""), "EmployeeStateInsuranceNumber", "Slip");
+		await VerifyEvidenceAsync(() => new("SELECT \"StatutoryApplicationJson\" FROM \"HR_SalarySlips\""), "StatutoryApplicationJson", "Slip");
+		await VerifyEvidenceAsync(() => new("SELECT \"OriginalSnapshotJson\" FROM \"HR_PayslipCorrections\""), "OriginalSnapshotJson", "Correction");
+		await VerifyEvidenceAsync(() => new("SELECT \"CandidateJson\" FROM \"HR_PayslipCorrections\""), "CandidateJson", "Correction");
+		await VerifyEvidenceAsync(() => new("SELECT \"ItemJson\" FROM \"HR_PayrollPreviewEmployees\""), "ItemJson", "Preview");
+		await VerifyEvidenceAsync(() => new("SELECT \"InsuranceNumber\" FROM \"AppEmployeeStatutoryEnrollments\""), "InsuranceNumber", "Enrollment");
+		await VerifyEvidenceAsync(() => new("SELECT \"ResultJson\" FROM \"HR_ReportRuns\""), "ResultJson", "Report");
+		await VerifyEvidenceAsync(() => new("SELECT \"RowsJson\" FROM \"HR_ReportRunPages\""), "RowsJson", "Report");
 
-		async Task VerifyEvidenceAsync(string table, string field, string purpose)
+		async Task VerifyEvidenceAsync(Func<NpgsqlCommand> query, string field, string purpose)
 		{
-			var cipher = await ScalarAsync<string>(connectionString, $"SELECT \"{field}\" FROM \"{table}\"");
+			var cipher = await ProtectionRecovery.ScalarAsync<string>(connectionString, query);
 			cipher.ShouldNotContain(Uan);
 			Encoding.UTF8.GetString(protection.Decrypt(tenantId, $"{purpose}.{field}", Convert.FromBase64String(cipher))).ShouldBe(Uan);
 			Should.Throw<System.Security.Cryptography.CryptographicException>(() =>
 				protection.Decrypt(Guid.NewGuid(), $"{purpose}.{field}", Convert.FromBase64String(cipher)));
 		}
 
-		var payrollEpf = await ScalarAsync<string>(connectionString, $"SELECT \"EpfNumber\" FROM \"AppEmployeePayrollDetails\" WHERE \"Id\" = '{payrollId}'");
-		var payrollUan = await ScalarAsync<string>(connectionString, $"SELECT \"UanNumber\" FROM \"AppEmployeePayrollDetails\" WHERE \"Id\" = '{payrollId}'");
-		var statPf = await ScalarAsync<string>(connectionString, $"SELECT \"PfNumber\" FROM \"HR_EmployeeStatutoryProfileVersions\" WHERE \"Id\" = '{statutoryId}'");
-		var statUan = await ScalarAsync<string>(connectionString, $"SELECT \"UanNumber\" FROM \"HR_EmployeeStatutoryProfileVersions\" WHERE \"Id\" = '{statutoryId}'");
-		var statEsic = await ScalarAsync<string>(connectionString, $"SELECT \"EsicInsuranceNumber\" FROM \"HR_EmployeeStatutoryProfileVersions\" WHERE \"Id\" = '{statutoryId}'");
+		var payrollEpf = await ProtectionRecovery.ScalarAsync<string>(connectionString, () => new("SELECT \"EpfNumber\" FROM \"AppEmployeePayrollDetails\" WHERE \"Id\" = @value"), payrollId);
+		var payrollUan = await ProtectionRecovery.ScalarAsync<string>(connectionString, () => new("SELECT \"UanNumber\" FROM \"AppEmployeePayrollDetails\" WHERE \"Id\" = @value"), payrollId);
+		var statPf = await ProtectionRecovery.ScalarAsync<string>(connectionString, () => new("SELECT \"PfNumber\" FROM \"HR_EmployeeStatutoryProfileVersions\" WHERE \"Id\" = @value"), statutoryId);
+		var statUan = await ProtectionRecovery.ScalarAsync<string>(connectionString, () => new("SELECT \"UanNumber\" FROM \"HR_EmployeeStatutoryProfileVersions\" WHERE \"Id\" = @value"), statutoryId);
+		var statEsic = await ProtectionRecovery.ScalarAsync<string>(connectionString, () => new("SELECT \"EsicInsuranceNumber\" FROM \"HR_EmployeeStatutoryProfileVersions\" WHERE \"Id\" = @value"), statutoryId);
 
 		payrollEpf.ShouldNotBe(Epf);
 		payrollUan.ShouldNotBe(Uan);
@@ -143,20 +147,12 @@ public class HrStatutoryProtectionMigration_Tests
 		Encoding.UTF8.GetString(protection.Decrypt(tenantId, "Statutory.UanNumber", Convert.FromBase64String(statUan))).ShouldBe(Uan);
 		Encoding.UTF8.GetString(protection.Decrypt(tenantId, "Statutory.EsicInsuranceNumber", Convert.FromBase64String(statEsic))).ShouldBe(Esic);
 
-		var partialEpf = await ScalarAsync<string>(connectionString, $"SELECT \"EpfNumber\" FROM \"AppEmployeePayrollDetails\" WHERE \"Id\" = '{partialPayrollId}'");
+		var partialEpf = await ProtectionRecovery.ScalarAsync<string>(connectionString, () => new("SELECT \"EpfNumber\" FROM \"AppEmployeePayrollDetails\" WHERE \"Id\" = @value"), partialPayrollId);
 		Encoding.UTF8.GetString(protection.Decrypt(tenantId, "Payroll.EpfNumber", Convert.FromBase64String(partialEpf))).ShouldBe(Epf);
-		(await ScalarAsync<object>(connectionString, $"SELECT \"UanNumber\" FROM \"AppEmployeePayrollDetails\" WHERE \"Id\" = '{partialPayrollId}'"))
+		(await ProtectionRecovery.ScalarAsync<object>(connectionString, () => new("SELECT \"UanNumber\" FROM \"AppEmployeePayrollDetails\" WHERE \"Id\" = @value"), partialPayrollId))
 			.ShouldBe(DBNull.Value);
-		(await ScalarAsync<object>(connectionString, $"SELECT \"PfNumber\" FROM \"HR_EmployeeStatutoryProfileVersions\" WHERE \"Id\" = '{nullStatutoryId}'"))
+		(await ProtectionRecovery.ScalarAsync<object>(connectionString, () => new("SELECT \"PfNumber\" FROM \"HR_EmployeeStatutoryProfileVersions\" WHERE \"Id\" = @value"), nullStatutoryId))
 			.ShouldBe(DBNull.Value);
-	}
-
-	private static async Task<T> ScalarAsync<T>(string connectionString, string sql)
-	{
-		await using var connection = new NpgsqlConnection(connectionString);
-		await connection.OpenAsync();
-		await using var command = new NpgsqlCommand(sql, connection);
-		return (T)(await command.ExecuteScalarAsync())!;
 	}
 
 	private const string OldSchema = """

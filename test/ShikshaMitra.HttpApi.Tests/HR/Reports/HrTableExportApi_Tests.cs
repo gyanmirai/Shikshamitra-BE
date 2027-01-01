@@ -34,7 +34,7 @@ public class HrTableExportApi_Tests(ShikshaMitraApiTestFactory factory) : Shiksh
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 		using var view = Factory.CreateClient();
-		view.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View);
+		view.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View + "," + ShikshaMitraSubmodulePermissions.HR.Reports.Export);
 		var request = Request(); request.Table = "employee-icard-selection-table"; request.Format = format;
 		var query = await view.PostAsJsonAsync("/api/hr/table-query", new HrOperationalTableQueryRequest { Table = request.Table, Query = request.Query, Size = 5 }, JsonOptions);
 		query.StatusCode.ShouldBe(HttpStatusCode.OK, await query.Content.ReadAsStringAsync());
@@ -69,7 +69,7 @@ public class HrTableExportApi_Tests(ShikshaMitraApiTestFactory factory) : Shiksh
 		}
 		using var view = Factory.CreateClient();
 		view.DefaultRequestHeaders.Add(TestAuthHandler.TestUserIdHeader, userId.ToString());
-		view.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View);
+		view.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View + "," + ShikshaMitraSubmodulePermissions.HR.Reports.Export);
 		var queryRequest = new HrOperationalTableQueryRequest { Table = request.Table, Query = request.Query, Size = 100, Criteria = new() { Search = staffName } };
 		var before = await view.PostAsJsonAsync("/api/hr/table-query", queryRequest, JsonOptions);
 		before.StatusCode.ShouldBe(HttpStatusCode.OK, await before.Content.ReadAsStringAsync());
@@ -96,15 +96,20 @@ public class HrTableExportApi_Tests(ShikshaMitraApiTestFactory factory) : Shiksh
 		(await download.Content.ReadAsStringAsync()).ShouldContain("I-card document workflow");
 	}
 	[Fact, TestTier(TestTraits.Tiers.Critical)]
-	public async Task Source_View_Should_Allow_Export_Without_Reports_Permissions()
+	public async Task Table_Export_Requires_Source_And_Export_Grants_Throughout()
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 		using var view = Factory.CreateClient();
-		view.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View);
+		view.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View + "," + ShikshaMitraSubmodulePermissions.HR.Reports.Export);
 		var response = await view.PostAsJsonAsync(Root, Request(), JsonOptions);
 		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
 		var job = (await response.Content.ReadFromJsonAsync<HrTableExportStatus>(JsonOptions))!;
 		job.Status.ShouldBe("Queued");
+		using var reader = Factory.CreateClient();
+		reader.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View);
+		(await reader.PostAsJsonAsync(Root, Request(), JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await reader.GetAsync(Root + "/" + job.Id)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await reader.GetAsync(Root + "/" + job.Id + "/download")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 		(await view.GetAsync(Root + "/" + job.Id)).StatusCode.ShouldBe(HttpStatusCode.OK);
 		using var revoked = Factory.CreateClient();
 		revoked.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, ShikshaMitraSubmodulePermissions.HR.Reports.Export);
@@ -155,7 +160,7 @@ public class HrTableExportApi_Tests(ShikshaMitraApiTestFactory factory) : Shiksh
 		denied.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, ShikshaMitraSubmodulePermissions.HR.Reports.Export);
 		(await denied.PostAsJsonAsync(Root, input, JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 		using var allowed = Factory.CreateClient();
-		allowed.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, permission);
+		allowed.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, permission + "," + ShikshaMitraSubmodulePermissions.HR.Reports.Export);
 		var response = await allowed.PostAsJsonAsync(Root, input, JsonOptions);
 		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
 	}
@@ -165,7 +170,7 @@ public class HrTableExportApi_Tests(ShikshaMitraApiTestFactory factory) : Shiksh
 		using var client = Factory.CreateClient();
 		client.DefaultRequestHeaders.Add(TestAuthHandler.TestUserIdHeader, Guid.NewGuid().ToString());
 		client.DefaultRequestHeaders.Add(TestAuthHandler.TestRolesHeader, "admin");
-		client.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View);
+		client.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View + "," + ShikshaMitraSubmodulePermissions.HR.Reports.Export);
 		var page = await client.GetFromJsonAsync<ShikshaMitra.HR.Employees.EmployeeListResponse>("/api/employees?page=1&pageSize=10", JsonOptions);
 		page!.Items.ShouldBeEmpty(); page.TotalCount.ShouldBe(0);
 	}
@@ -192,7 +197,7 @@ public class HrTableExportApi_Tests(ShikshaMitraApiTestFactory factory) : Shiksh
         last.Items.Count.ShouldBe(1); last.Items[0].RowNumber.ShouldBe(61);
         using var denied = Factory.CreateClient();
         denied.DefaultRequestHeaders.Add(TestAuthHandler.TestUserIdHeader, Guid.NewGuid().ToString());
-        denied.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_BiometricAttendance.View);
+        denied.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_BiometricAttendance.View + "," + ShikshaMitraSubmodulePermissions.HR.Reports.Export);
         (await denied.GetAsync($"/api/hr/attendance/automated-runs/{batchId}/rows")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
         var request = Request(); request.Table = "hr-attendance-import-rows"; request.Query = JsonSerializer.SerializeToElement(new { importId = batchId }); request.Columns = [new() { Id = "employeeName", Label = "Staff" }];
         (await denied.PostAsJsonAsync(Root, request, JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);

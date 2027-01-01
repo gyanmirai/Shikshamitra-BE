@@ -11,6 +11,7 @@ using T = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.Tr
 namespace ShikshaMitra.Controllers.Transport;
 
 [ApiController]
+[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 [Authorize(T.Reports.View)]
 [Route("api/transport/report-workspace")]
 public class TransportReportWorkspaceController(ITransportReportWorkspaceAppService reports) : AbpController
@@ -33,6 +34,7 @@ public class TransportReportWorkspaceController(ITransportReportWorkspaceAppServ
 		Result.Success(await reports.GetListAsync(input));
 
 	[HttpGet("exports/{id:guid}/download")]
+	[Authorize(T.Reports.Add)]
 	public async Task<IActionResult> Download(Guid id)
 	{
 		var file = await reports.DownloadAsync(id);

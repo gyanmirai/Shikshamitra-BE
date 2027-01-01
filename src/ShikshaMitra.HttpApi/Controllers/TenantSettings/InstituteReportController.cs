@@ -21,6 +21,10 @@ public class InstituteReportController(IInstituteReportAppService service) : Abp
 	[HttpGet("history")] public Task<PagedResultDto<InstituteReportHistoryRowDto>> History([FromQuery] InstituteReportHistoryInput input) => service.GetHistoryAsync(input);
 	[HttpPost("statuses")] public Task<List<InstituteReportHistoryRowDto>> Statuses([FromBody] List<Guid> ids) => service.GetStatusesAsync(ids);
 	[HttpGet("exports/{jobId:guid}")] public Task<InstituteReportJobDto> Job(Guid jobId) => service.GetExportAsync(jobId);
+	[Volo.Abp.Auditing.Audited]
+	[HttpPost("exports/{jobId:guid}/revoke"), Authorize(InstituteReportPermissions.Add)]
+	public Task RevokeDownload(Guid jobId) => service.RevokeDownloadAsync(jobId);
+	[Volo.Abp.Auditing.Audited]
 	[HttpGet("exports/{jobId:guid}/download")] public async Task<IActionResult> Download(Guid jobId)
 	{
 		var file = await service.DownloadAsync(jobId);

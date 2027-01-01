@@ -1,3 +1,4 @@
+using ShikshaMitra.Constants.Permissions;
 using System;
 using System.Linq;
 using System.Text.Json;
@@ -11,7 +12,7 @@ using Volo.Abp.Domain.Repositories;
 
 namespace ShikshaMitra.HR.Reports;
 
-[Authorize, RemoteService(false)]
+[Authorize(ShikshaMitraSubmodulePermissions.HR.Reports.Export), RemoteService(false)]
 public class HrTableExportAppService(IRepository<HrReportRun, Guid> runs, HrTableExportSources sources,
 	HrTableExportAccess access, HrReportExportScopeAuthorizationService scope, HrReportingAdmission admission,
 	HrWorkbookFiles files, HrReportingTimeZone timezone) : ApplicationService, IHrTableExportAppService
@@ -19,6 +20,7 @@ public class HrTableExportAppService(IRepository<HrReportRun, Guid> runs, HrTabl
 	public async Task<HrTableExportStatus> CreateAsync(HrTableExportRequest request)
 	{
 		if (!CurrentUser.Id.HasValue || !CurrentTenant.Id.HasValue) throw new AbpAuthorizationException();
+		await LazyServiceProvider.LazyGetRequiredService<HrReportingAccess>().EnsureExportAsync(CurrentUser.Id.Value);
 		HrTableExportSources.ValidateForExport(request);
 		if (request.Table == PayrollReviewSheetSource.Table)
 		{

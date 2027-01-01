@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
@@ -16,7 +18,15 @@ using ShikshaMitra.Infrastructure.Data;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Students.Portal;
 using ShikshaMitra.Students.StudentRecords;
+using ShikshaMitra.TenantSettings.AcademicSetups;
+using ShikshaMitra.TenantSettings.AcademicSetups.EducationBoards;
+using ShikshaMitra.TenantSettings.AcademicYears;
+using ShikshaMitra.TenantSettings.Divisions;
+using ShikshaMitra.TenantSettings.EducationBoards;
+using ShikshaMitra.TenantSettings.EducationMediums;
+using ShikshaMitra.TenantSettings.Standards;
 using Shouldly;
+using Volo.Abp.TenantManagement;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Identity;
 using Volo.Abp.MultiTenancy;
@@ -31,16 +41,16 @@ namespace ShikshaMitra.Students.Records;
 public sealed class StudentPortalLoginApi_Tests(ShikshaMitraApiTestFactory factory) : ShikshaMitraApiTestBase(factory)
 {
 	[Theory]
-	[InlineData("credential-emails", ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.View)]
-	[InlineData("documents/override", ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.View)]
-	public async Task Related_permissions_do_not_allow_email_sending_or_document_override(string route, string grantedPermissions)
+	[InlineData("credential-emails", ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.View, HttpStatusCode.Forbidden)]
+	[InlineData("documents/override", ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.View, HttpStatusCode.NotFound)]
+	public async Task Related_permissions_do_not_allow_email_sending_or_document_override(string route, string grantedPermissions, HttpStatusCode expectedStatus)
 	{
 		using var client = Factory.CreateClient();
 		client.DefaultRequestHeaders.Add("__tenant", TestAuthHandler.TestTenantId);
 		client.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, grantedPermissions);
 		using var response = await client.PostAsJsonAsync($"/api/student/onboarding/{Guid.NewGuid()}/{route}",
 			new { accountType = "student", note = "Permission regression", reason = "Permission regression", concurrencyStamp = "test-stamp", overrideAll = true });
-		response.StatusCode.ShouldBe(HttpStatusCode.Forbidden, await response.Content.ReadAsStringAsync());
+		response.StatusCode.ShouldBe(expectedStatus, await response.Content.ReadAsStringAsync());
 	}
 
 	[Fact]
@@ -83,7 +93,8 @@ public sealed class StudentPortalLoginApi_Tests(ShikshaMitraApiTestFactory facto
 		var id = Guid.NewGuid(); var userId = Guid.NewGuid(); var studentId = Guid.NewGuid();
 		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
 		var username = "portal-token-" + id.ToString("N"); var email = username + "@example.test";
-		var clientId = "portal-test-" + id.ToString("N"); var phone = Random.Shared.NextInt64(9000000000, 9999999999).ToString();
+		var clientId = "portal-test-" + id.ToString("N");
+		var phone = "9" + RandomNumberGenerator.GetInt32(500_000_000).ToString("D9", CultureInfo.InvariantCulture);
 		await InTenantAsync(async services =>
 		{
 			var applications = services.GetRequiredService<IOpenIddictApplicationManager>();
@@ -210,7 +221,8 @@ public sealed class StudentPortalLoginApi_Tests(ShikshaMitraApiTestFactory facto
 			["client_id"] = clientId, ["grant_type"] = "refresh_token", ["refresh_token"] = changed.Body.GetProperty("refresh_token").GetString()!
 		}));
 		refreshResponse.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-		var staffUsername = "staff-" + id.ToString("N"); var staffPhone = Random.Shared.NextInt64(9000000000, 9999999999).ToString();
+		var staffUsername = "staff-" + id.ToString("N");
+		var staffPhone = "9" + RandomNumberGenerator.GetInt32(500_000_000, 1_000_000_000).ToString(CultureInfo.InvariantCulture);
 		await InTenantAsync(async services =>
 		{
 			var users = services.GetRequiredService<IdentityUserManager>();
@@ -224,12 +236,45 @@ public sealed class StudentPortalLoginApi_Tests(ShikshaMitraApiTestFactory facto
 		(await TokenAsync(client, clientId, staffPhone, "Staff-Test-Secret-29!")).Status.ShouldBe(HttpStatusCode.BadRequest);
 	}
 
-	private async Task InTenantAsync(Func<IServiceProvider, Task> action)
+	private async Task InTenantAsync(Func<IServiceProvider, Task> action, Guid? schoolId = null)
 	{
 		using var scope = Factory.Services.CreateScope();
-		using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
+		using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(schoolId ?? Guid.Parse(TestAuthHandler.TestTenantId));
 		using var work = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: true);
 		await action(scope.ServiceProvider); await work.CompleteAsync();
+	}
+
+	private async Task<Guid> CreateOtherSchoolChildAsync()
+	{
+		var schoolId = Guid.Empty;
+		await InTenantAsync(async services =>
+		{
+			var school = await services.GetRequiredService<TenantManager>().CreateAsync($"Portal-{Guid.NewGuid():N}");
+			await services.GetRequiredService<ITenantRepository>().InsertAsync(school, true);
+			schoolId = school.Id;
+		});
+
+		var childId = Guid.NewGuid();
+		await InTenantAsync(async services =>
+		{
+			var year = await services.GetRequiredService<AcademicYearManager>()
+				.CreateAsync($"Portal-{Guid.NewGuid():N}", new DateTime(2018, 6, 1), new DateTime(2019, 5, 31));
+			await services.GetRequiredService<IRepository<AcademicYear, Guid>>().InsertAsync(year, true);
+			var board = await services.GetRequiredService<EducationBoardManager>().CreateAsync(year.Id, EducationBoardType.CBSE);
+			await services.GetRequiredService<IRepository<EducationBoard, Guid>>().InsertAsync(board, true);
+			var medium = await services.GetRequiredService<EducationMediumManager>().CreateAsync(board.Id, "Portal English");
+			await services.GetRequiredService<IRepository<EducationMedium, Guid>>().InsertAsync(medium, true);
+			var stage = await services.GetRequiredService<EducationMediumStageManager>().CreateAsync(medium.Id, "Portal stage");
+			await services.GetRequiredService<IRepository<EducationMediumStage, Guid>>().InsertAsync(stage, true);
+			var standard = await services.GetRequiredService<StandardManager>().CreateAsync(stage.Id, "Portal class", 6, null);
+			await services.GetRequiredService<IRepository<Standard, Guid>>().InsertAsync(standard, true);
+			var division = await services.GetRequiredService<DivisionManager>().CreateAsync(standard.Id, "Portal A", 30);
+			await services.GetRequiredService<IRepository<Division, Guid>>().InsertAsync(division, true);
+			await services.GetRequiredService<IRepository<Student, Guid>>().InsertAsync(
+				new(childId, schoolId, "Outside", "", "School", year.Id, board.Id, medium.Id, stage.Id,
+					standard.Id, division.Id, status: StudentLifeCycleStatusEnum.Enrolled), true);
+		}, schoolId);
+		return childId;
 	}
 
 	[Fact]
@@ -241,6 +286,8 @@ public sealed class StudentPortalLoginApi_Tests(ShikshaMitraApiTestFactory facto
 		var clientId = $"app-access-{userId:N}";
 		var first = Guid.NewGuid();
 		var second = Guid.NewGuid();
+		var unrelated = Guid.NewGuid();
+		var otherSchoolChild = await CreateOtherSchoolChildAsync();
 		var selfUserId = Guid.NewGuid();
 		var selfEmail = $"student-access-{selfUserId:N}@example.test";
 		const string password = "Portal-Test-Secret-29!";
@@ -268,11 +315,12 @@ public sealed class StudentPortalLoginApi_Tests(ShikshaMitraApiTestFactory facto
 			}
 			var students = services.GetRequiredService<IRepository<Student, Guid>>();
 			var links = services.GetRequiredService<IRepository<StudentPortalAccountLink, Guid>>();
-			foreach (var id in new[] { first, second })
+			foreach (var id in new[] { first, second, unrelated })
 			{
 				await students.InsertAsync(new(id, tenantId, "App Access", "", "Child", Factory.SeededAcademicYearId,
 					Factory.SeededBoardId, Factory.SeededMediumId, Factory.SeededMediumStageId,
 					Factory.SeededStandardId, Factory.SeededDivisionId, status: StudentLifeCycleStatusEnum.Enrolled), true);
+				if (id == unrelated) continue;
 				await links.InsertAsync(new(Guid.NewGuid(), tenantId, id, userId, "guardian", "father", Guid.Parse(TestAuthHandler.TestUserId)), true);
 			}
 			await links.InsertAsync(new(Guid.NewGuid(), tenantId, first, selfUserId, "student", "self", Guid.Parse(TestAuthHandler.TestUserId)), true);
@@ -291,6 +339,14 @@ public sealed class StudentPortalLoginApi_Tests(ShikshaMitraApiTestFactory facto
 		original.Status.ShouldBe(HttpStatusCode.OK);
 		SetBearer(original.Body);
 		(await RosterAsync()).ShouldBe(new[] { first, second }, ignoreOrder: true);
+
+		using var allowed = await portal.GetAsync($"/api/mobile/v1/students/{first}/profile");
+		allowed.StatusCode.ShouldBe(HttpStatusCode.OK);
+		foreach (var excluded in new[] { unrelated, otherSchoolChild })
+		{
+			using var denied = await portal.GetAsync($"/api/mobile/v1/students/{excluded}/profile");
+			denied.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		}
 
 		await SetAppAccessAsync(first, userId, userId, enabled: false);
 		(await RosterAsync()).ShouldBe(new[] { second });

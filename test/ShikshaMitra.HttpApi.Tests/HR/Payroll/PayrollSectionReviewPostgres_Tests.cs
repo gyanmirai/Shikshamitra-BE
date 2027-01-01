@@ -17,6 +17,7 @@ using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Notifications;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.SalarySlips;
+using ShikshaMitra.HR.Payroll.Statutory;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.TenantSettings.AcademicSetups;
@@ -43,6 +44,8 @@ public class PayrollSectionReviewPostgres_Tests(PayrollSectionReviewPostgresTest
 		var (academicYearId, stageId, roleId, reviewerId, otherSectionReviewerId, noRoleUserId, secondStageId, month, employees) =
 			await SeedSectionsAsync();
 
+		var finalizerId = Guid.NewGuid();
+		using var finalizer = await CreateScopedTestClientAsync(finalizerId);
 		var beforeSettings = server.Barrier.ReadCounts.Selects;
 		var current = await Client.GetFromJsonAsync<PayrollApprovalSettingsDto>($"{Root}/approval-settings", JsonOptions);
 		current!.CanManage.ShouldBeTrue();
@@ -114,7 +117,9 @@ public class PayrollSectionReviewPostgres_Tests(PayrollSectionReviewPostgresTest
 		var lockRequest = new RunPayrollRequest { Month = month, AcademicYearId = academicYearId, PreviewRunId = run.Id, EmployeeIds = employees };
 		using (var denied = await reviewer.PostAsJsonAsync(Root, lockRequest, JsonOptions))
 			denied.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
-		using (var denied = await Client.PostAsJsonAsync(Root, lockRequest, JsonOptions))
+		using (var self = await Client.PostAsJsonAsync(Root, lockRequest, JsonOptions))
+			(await self.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.PayrollIndependentFinalizerRequired);
+		using (var denied = await finalizer.PostAsJsonAsync(Root, lockRequest, JsonOptions))
 		{
 			denied.StatusCode.ShouldBe(HttpStatusCode.Conflict, await denied.Content.ReadAsStringAsync());
 			(await denied.Content.ReadAsStringAsync()).ShouldContain("PAYROLL_SECTION_REVIEW_OVERRIDE_REQUIRED");
@@ -144,27 +149,30 @@ public class PayrollSectionReviewPostgres_Tests(PayrollSectionReviewPostgresTest
 		const string reason = "HR verified the remaining section evidence";
 		lockRequest.SectionReviewOverrideReason = reason;
 		lockRequest.BankAccountId = await PayrollTestHelper.CreatePayrollBankAsync(Client, academicYearId);
+		using (var selfWithReason = await Client.PostAsJsonAsync(Root, lockRequest, JsonOptions))
+			(await selfWithReason.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.PayrollIndependentFinalizerRequired);
+		await AssertNothingIssuedAsync();
 		server.Barrier.FailNextCommand("UPDATE \"HR_PayrollSubmissions\"");
-		using (var failed = await Client.PostAsJsonAsync(Root, lockRequest, JsonOptions))
+		using (var failed = await finalizer.PostAsJsonAsync(Root, lockRequest, JsonOptions))
 			failed.StatusCode.ShouldBe(HttpStatusCode.InternalServerError);
 		server.Barrier.InjectedCommandFailed.ShouldBeTrue();
 		await AssertNothingIssuedAsync();
 
-		var issued = await PostAsync<PayrollLockResponse>(Client, Root, lockRequest);
+		var issued = await PostAsync<PayrollLockResponse>(finalizer, Root, lockRequest);
 		issued.EmployeesProcessed.ShouldBe(2);
 		await WithDatabaseAsync(async (_, db) =>
 		{
 			var closed = await db.Set<PayrollSubmission>().SingleAsync(x => x.Id == secondBatch.Id);
 			closed.State.ShouldBe(PayrollSubmission.Withdrawn);
 			closed.ReasonCode.ShouldBe("HrLockOverride");
-			closed.ResolvedByUserId.ShouldBe(HrUserId);
+			closed.ResolvedByUserId.ShouldBe(finalizerId);
 			closed.ResolutionReason.ShouldBe(reason);
 			var finalized = await db.Set<SalarySlip>().Where(x => x.MonthYear == month).ToListAsync();
 			finalized.Select(x => x.EmployeeId).OrderBy(x => x).ShouldBe(employees.OrderBy(x => x));
 			finalized.ShouldAllBe(x => x.Status == SalarySlipStatus.Finalized && x.NetSalary == 9900m);
 			(await db.Set<PayrollEmployeeClaim>().CountAsync(x => x.Month == month && x.SubmissionId.HasValue)).ShouldBe(0);
 			var audit = await db.Set<HrAuditEvent>().SingleAsync(x => x.EntityId == secondBatch.Id && x.Action == "hr_lock_override");
-			audit.ActorUserId.ShouldBe(HrUserId);
+			audit.ActorUserId.ShouldBe(finalizerId);
 			audit.Reason.ShouldBe(reason);
 		});
 
@@ -242,6 +250,11 @@ public abstract class PayrollSectionsFixture(PayrollPostgresTestFactory factory)
 					x.DateOfJoining <= lastDay && x.EmployeeStatusType == EmployeeStatusType.Active)
 				.OrderBy(x => x.Id).Select(x => x.Id).Take(2).ToListAsync();
 			employees.Count.ShouldBe(2);
+			var taxYear = SalaryTdsReview.TaxYear(lastDay.Year, lastDay.Month);
+			var estimate = SalaryTdsReview.EstimateAnnualSalary(lastDay.Month, 0m, 10000m, 10000m, false);
+			foreach (var employeeId in employees)
+				db.Add(new SalaryTdsDecision(Guid.NewGuid(), TenantId, employeeId, taxYear, month, estimate,
+					"Reviewed the synthetic section wages for the selected school year."));
 			var secondStage = await services.GetRequiredService<EducationMediumStageManager>()
 				.CreateAsync(Factory.SeededMediumId, "Synthetic Payroll Review Section");
 			secondStageId = secondStage.Id;

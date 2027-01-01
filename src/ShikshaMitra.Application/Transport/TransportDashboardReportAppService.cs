@@ -8,6 +8,8 @@ using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.Students;
+using ShikshaMitra.Students.Records;
+using H = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.HR;
 using ShikshaMitra.TenantSettings.EducationMediums;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
@@ -196,8 +198,11 @@ public class TransportDashboardReportAppService(
 
 	private async Task<List<TransportReportCatalogItemDto>> BuildReportCatalogAsync()
 	{
-		var canReadFinance = await AuthorizationService.IsGrantedAsync(F.Fees_FeeCollections.View);
-		return ReportDefinitions.Where(definition => canReadFinance || !UsesFinanceData(definition))
+		await LazyServiceProvider.LazyGetRequiredService<StudentRecordsActorService>().EnsureActiveAsync();
+		var allowed = new HashSet<string>();
+		foreach (var source in ReportDefinitions.SelectMany(Sources).Distinct())
+			if (await AuthorizationService.IsGrantedAsync(source)) allowed.Add(source);
+		return ReportDefinitions.Where(definition => Sources(definition).All(allowed.Contains))
 			.Select(definition => new TransportReportCatalogItemDto
 			{
 				Key = definition.Key,
@@ -209,13 +214,30 @@ public class TransportDashboardReportAppService(
 			.ToList();
 	}
 
-	private static bool UsesFinanceData(ReportDefinition definition) =>
-		definition.Category == "Fee & Accounting Reports" || definition.Key == "transport-performance-dashboard";
+	private static string[] Sources(ReportDefinition report) => report.Key switch
+	{
+		"route-master" or "route-distance-fuel-estimate" => [T.RouteManagement.View],
+		"pickup-drop-route-timing" => [T.RouteManagement.View, T.StopManagement.View],
+		"bus-stop-master" => [T.StopManagement.View, T.ApplicationManagement.View],
+		"route-capacity-utilization" or "route-wise-student-allocation" =>
+			[T.RouteManagement.View, T.ApplicationManagement.View],
+		"driver-conductor-assignment-history" =>
+			[T.TransportStaffManagement.View, H.Employee_EmployeeList.View, T.RouteManagement.View],
+		"transport-performance-dashboard" =>
+			[ShikshaMitraSubModulePermissions.TransportDashboard, F.Fees_FeeCollections.View],
+		_ when report.Category == "Vehicle & Fleet Reports" => [T.VehicleManagement.View],
+		_ when report.Category == "Driver & Staff Reports" => [T.TransportStaffManagement.View, H.Employee_EmployeeList.View],
+		_ when report.Category == "Student Transport Reports" => [T.ApplicationManagement.View],
+		_ when report.Category == "Fee & Accounting Reports" => [F.Fees_FeeCollections.View],
+		_ when !report.IsSupported => [],
+		_ => throw new AbpAuthorizationException()
+	};
 
 	private async Task EnsureReportSourceAsync(ReportDefinition definition)
 	{
-		if (UsesFinanceData(definition) && !await AuthorizationService.IsGrantedAsync(F.Fees_FeeCollections.View))
-			throw new AbpAuthorizationException();
+		await LazyServiceProvider.LazyGetRequiredService<StudentRecordsActorService>().EnsureActiveAsync();
+		foreach (var source in Sources(definition))
+			if (!await AuthorizationService.IsGrantedAsync(source)) throw new AbpAuthorizationException();
 	}
 
 	[Authorize(T.Reports.View)]
@@ -229,7 +251,7 @@ public class TransportDashboardReportAppService(
 			return BuildUnsupportedReport(definition);
 		}
 
-		var data = await LoadContextAsync(input.AcademicMediumId, input.AcademicYearId);
+		var data = await LoadContextAsync(input.AcademicMediumId, input.AcademicYearId, forReport: true);
 		var table = await BuildReportTableAsync(definition.Key, input, data);
 		var totalCount = table.Rows.Count;
 		var rows = table.Rows
@@ -271,9 +293,10 @@ public class TransportDashboardReportAppService(
 			};
 		}
 
-		var data = await LoadContextAsync(input.AcademicMediumId, input.AcademicYearId);
+		var data = await LoadContextAsync(input.AcademicMediumId, input.AcademicYearId, forReport: true);
 		var table = await BuildReportTableAsync(definition.Key, input, data);
 		var csv = BuildCsv(table.Columns, table.Rows);
+		await LazyServiceProvider.LazyGetRequiredService<StudentReportExportAudit>().TransportCsvAsync(definition.Key, table.Rows.Count);
 		return new TransportReportExportDto
 		{
 			FileName = $"{definition.Key}-{DateTime.UtcNow:yyyyMMddHHmmss}.csv",
@@ -282,7 +305,7 @@ public class TransportDashboardReportAppService(
 		};
 	}
 
-	private async Task<TransportReportContext> LoadContextAsync(Guid academicMediumId, Guid? academicYearId)
+	private async Task<TransportReportContext> LoadContextAsync(Guid academicMediumId, Guid? academicYearId, bool forReport = false)
 	{
 		var allStudentsQuery = await studentRepository.GetQueryableWithoutAutoIncludesAsync();
 		var relevantStudentsQuery = allStudentsQuery.Where(student =>
@@ -307,27 +330,45 @@ public class TransportDashboardReportAppService(
 		var maintenance = await maintenanceRepository.GetListAsync(row => row.AcademicYearId == academicYearId);
 		var staff = await staffRepository.GetListAsync(row => row.AcademicYearId == academicYearId);
 		var routeAssignments = await routeAssignmentRepository.GetListAsync(row => row.AcademicYearId == academicYearId);
-		var members = (await memberRepository.GetListAsync(row => row.AcademicYearId == academicYearId))
-			.Where(row => row.MemberType == TransportMemberType.Employee ||
-				(row.StudentId.HasValue && allowedStudentIdSet.Contains(row.StudentId.Value)))
-			.ToList();
+		var members = await memberRepository.GetListAsync(row => row.AcademicYearId == academicYearId);
+		var applications = await applicationRepository.GetListAsync(row => row.AcademicYearId == academicYearId);
+		var feeDues = await feeDueRepository.GetListAsync(row => row.AcademicYearId == academicYearId);
+		HashSet<Guid>? visibleEmployees = null;
+		if (forReport)
+		{
+			visibleEmployees = [];
+			if (!await AuthorizationService.IsGrantedAsync(T.TransportStaffManagement.View)) staff.Clear();
+			if (await AuthorizationService.IsGrantedAsync(H.Employee_EmployeeList.View))
+			{
+				var candidates = staff.Select(row => row.EmployeeId)
+					.Concat(members.Select(row => row.EmployeeId).Concat(applications.Select(row => row.EmployeeId))
+						.Concat(feeDues.Select(row => row.EmployeeId)).OfType<Guid>())
+					.Distinct().ToArray();
+				if (candidates.Length > 0)
+				{
+					var scoped = await LazyServiceProvider.LazyGetRequiredService<TransportStaffEnrollmentAccess>().GetScopedEmployeesAsync();
+					visibleEmployees = (await AsyncExecuter.ToListAsync(scoped.Where(employee => Enumerable.Contains(candidates, employee.Id))
+						.Select(employee => employee.Id))).ToHashSet();
+				}
+			}
+			staff.RemoveAll(row => !visibleEmployees.Contains(row.EmployeeId));
+		}
+
+		bool CanRead(TransportMemberType type, Guid? employeeId, Guid? studentId) =>
+			type == TransportMemberType.Employee
+				? visibleEmployees == null || (employeeId.HasValue && visibleEmployees.Contains(employeeId.Value))
+				: studentId.HasValue && allowedStudentIdSet.Contains(studentId.Value);
+
+		members.RemoveAll(row => !CanRead(row.MemberType, row.EmployeeId, row.StudentId));
+		applications.RemoveAll(row => !CanRead(row.MemberType, row.EmployeeId, row.StudentId));
+		feeDues.RemoveAll(row => !CanRead(row.MemberType, row.EmployeeId, row.StudentId));
 		var allowedMemberIds = members.Select(row => row.Id).ToHashSet();
 		var memberAssignments = (await memberAssignmentRepository.GetListAsync(row => row.AcademicYearId == academicYearId))
 			.Where(row => allowedMemberIds.Contains(row.MemberId))
 			.ToList();
-		var applications = (await applicationRepository.GetListAsync(row => row.AcademicYearId == academicYearId))
-			.Where(row => row.MemberType == TransportMemberType.Employee ||
-				(row.StudentId.HasValue && allowedStudentIdSet.Contains(row.StudentId.Value)))
-			.ToList();
 		var feeRuns = hasAllRelevantStudents
-			? await feeRunRepository.GetListAsync(row =>
-				row.AcademicYearId == academicYearId)
+			? await feeRunRepository.GetListAsync(row => row.AcademicYearId == academicYearId)
 			: [];
-		var feeDues = (await feeDueRepository.GetListAsync(row =>
-			row.AcademicYearId == academicYearId))
-			.Where(row => row.MemberType == TransportMemberType.Employee ||
-				(row.StudentId.HasValue && allowedStudentIdSet.Contains(row.StudentId.Value)))
-			.ToList();
 		var employeeIds = staff.Select(row => row.EmployeeId)
 			.Concat(members.Where(row => row.EmployeeId.HasValue).Select(row => row.EmployeeId!.Value))
 			.Distinct()
@@ -593,17 +634,17 @@ public class TransportDashboardReportAppService(
 				complianceByVehicle.TryGetValue(vehicle.Id, out var compliance);
 				return mode switch
 				{
-					"fitness" => VehicleComplianceRow(vehicle, "Fitness", compliance?.FitnessCertificateNo, compliance?.FitnessIssueDate, compliance?.FitnessExpiryDate),
-					"insurance" => VehicleComplianceRow(vehicle, "Insurance", compliance?.PolicyNo, compliance?.InsuranceIssueDate, compliance?.InsuranceExpiryDate, compliance?.InsuranceCompany),
-					"puc" => VehicleComplianceRow(vehicle, "PUC", compliance?.PucCertificateNo, compliance?.PucIssueDate, compliance?.PucExpiryDate),
-					_ => VehicleComplianceRow(vehicle, "Road Tax", compliance?.RoadTaxReceiptNo, compliance?.RoadTaxIssueDate, null)
+					"fitness" => VehicleComplianceRow(vehicle, "Fitness", compliance?.FitnessIssueDate, compliance?.FitnessExpiryDate),
+					"insurance" => VehicleComplianceRow(vehicle, "Insurance", compliance?.InsuranceIssueDate, compliance?.InsuranceExpiryDate, compliance?.InsuranceCompany),
+					"puc" => VehicleComplianceRow(vehicle, "PUC", compliance?.PucIssueDate, compliance?.PucExpiryDate),
+					_ => VehicleComplianceRow(vehicle, "Road Tax", compliance?.RoadTaxIssueDate, null)
 				};
 			})
 			.Where(row => MatchesStatus(row.GetValueOrDefault("status"), input.Status))
 			.ToList();
 
 		return new ReportTable(
-			Columns(("registrationNo", "Registration No"), ("vehicleName", "Vehicle"), ("documentType", "Document"), ("referenceNo", "Reference No"), ("provider", "Provider"), ("issueDate", "Issue Date"), ("expiryDate", "Expiry Date"), ("status", "Status")),
+			Columns(("registrationNo", "Registration No"), ("vehicleName", "Vehicle"), ("documentType", "Document"), ("provider", "Provider"), ("issueDate", "Issue Date"), ("expiryDate", "Expiry Date"), ("status", "Status")),
 			rows);
 	}
 
@@ -636,13 +677,12 @@ public class TransportDashboardReportAppService(
 					["provider"] = record.Provider,
 					["cost"] = FormatAmount(record.Cost),
 					["nextServiceDate"] = FormatDate(record.NextServiceDate),
-					["notes"] = record.Notes
 				};
 			})
 			.ToList();
 
 		return new ReportTable(
-			Columns(("serviceDate", "Service Date"), ("vehicle", "Vehicle"), ("serviceType", "Service Type"), ("provider", "Provider"), ("cost", "Cost"), ("nextServiceDate", "Next Service"), ("notes", "Notes")),
+			Columns(("serviceDate", "Service Date"), ("vehicle", "Vehicle"), ("serviceType", "Service Type"), ("provider", "Provider"), ("cost", "Cost"), ("nextServiceDate", "Next Service")),
 			rows);
 	}
 
@@ -803,7 +843,6 @@ public class TransportDashboardReportAppService(
 					["employeeCode"] = GetStaffEmployeeCode(staff, employees),
 					["name"] = GetStaffName(staff, employees),
 					["role"] = staff.Role.ToString(),
-					["licenseNo"] = staff.LicenseNo,
 					["licenseExpiry"] = FormatDate(staff.LicenseExpiryDate),
 					["experience"] = staff.ExperienceYears?.ToString(CultureInfo.InvariantCulture),
 					["assignedRoute"] = routeName,
@@ -813,7 +852,7 @@ public class TransportDashboardReportAppService(
 			.ToList();
 
 		return new ReportTable(
-			Columns(("employeeCode", "Employee Code"), ("name", "Name"), ("role", "Role"), ("licenseNo", "License No"), ("licenseExpiry", "License Expiry"), ("experience", "Experience Years"), ("assignedRoute", "Assigned Route"), ("status", "Status")),
+			Columns(("employeeCode", "Employee Code"), ("name", "Name"), ("role", "Role"), ("licenseExpiry", "License Expiry"), ("experience", "Experience Years"), ("assignedRoute", "Assigned Route"), ("status", "Status")),
 			rows);
 	}
 
@@ -853,13 +892,12 @@ public class TransportDashboardReportAppService(
 					["effectiveFrom"] = FormatDate(assignment.EffectiveFrom),
 					["effectiveTo"] = FormatDate(assignment.EffectiveTo),
 					["status"] = assignment.EffectiveTo == null ? "Current" : "Closed",
-					["remarks"] = assignment.Remarks
 				};
 			})
 			.ToList();
 
 		return new ReportTable(
-			Columns(("route", "Route"), ("vehicle", "Vehicle"), ("driver", "Driver"), ("conductor", "Conductor"), ("effectiveFrom", "From"), ("effectiveTo", "To"), ("status", "Status"), ("remarks", "Remarks")),
+			Columns(("route", "Route"), ("vehicle", "Vehicle"), ("driver", "Driver"), ("conductor", "Conductor"), ("effectiveFrom", "From"), ("effectiveTo", "To"), ("status", "Status")),
 			rows);
 	}
 
@@ -883,7 +921,6 @@ public class TransportDashboardReportAppService(
 					["memberCode"] = member.MemberCode,
 					["memberType"] = member.MemberType.ToString(),
 					["classOrRole"] = member.MemberType == TransportMemberType.Student ? $"{member.ClassName} {member.DivisionName}".Trim() : member.Role,
-					["phone"] = member.PhoneNo,
 					["route"] = routeName,
 					["stop"] = stopName,
 					["effectiveFrom"] = FormatDate(member.EffectiveFrom),
@@ -893,7 +930,7 @@ public class TransportDashboardReportAppService(
 			.ToList();
 
 		return new ReportTable(
-			Columns(("memberName", "Member"), ("memberCode", "Code"), ("memberType", "Type"), ("classOrRole", "Class/Role"), ("phone", "Phone"), ("route", "Route"), ("stop", "Stop"), ("effectiveFrom", "Effective From"), ("status", "Status")),
+			Columns(("memberName", "Member"), ("memberCode", "Code"), ("memberType", "Type"), ("classOrRole", "Class/Role"), ("route", "Route"), ("stop", "Stop"), ("effectiveFrom", "Effective From"), ("status", "Status")),
 			rows);
 	}
 
@@ -933,7 +970,6 @@ public class TransportDashboardReportAppService(
 				["assignedRoute"] = null,
 				["assignedStop"] = null,
 				["status"] = "Inactive",
-				["remarks"] = member.Remarks
 			});
 
 		var rows = cancelledApplications
@@ -1069,7 +1105,6 @@ public class TransportDashboardReportAppService(
 	private static Dictionary<string, string?> VehicleComplianceRow(
 		TransportVehicle vehicle,
 		string documentType,
-		string? referenceNo,
 		DateTime? issueDate,
 		DateTime? expiryDate,
 		string? provider = null)
@@ -1079,7 +1114,6 @@ public class TransportDashboardReportAppService(
 			["registrationNo"] = vehicle.RegistrationNo,
 			["vehicleName"] = vehicle.VehicleName,
 			["documentType"] = documentType,
-			["referenceNo"] = referenceNo,
 			["provider"] = provider,
 			["issueDate"] = FormatDate(issueDate),
 			["expiryDate"] = FormatDate(expiryDate),
@@ -1115,7 +1149,6 @@ public class TransportDashboardReportAppService(
 			["assignedRoute"] = application.AssignedRouteId.HasValue && routes.TryGetValue(application.AssignedRouteId.Value, out var assignedRoute) ? assignedRoute.RouteName : null,
 			["assignedStop"] = application.AssignedStopId.HasValue && stops.TryGetValue(application.AssignedStopId.Value, out var assignedStop) ? assignedStop.StopName : null,
 			["status"] = application.Status.ToString(),
-			["remarks"] = application.StatusRemarks
 		};
 	}
 
@@ -1143,7 +1176,7 @@ public class TransportDashboardReportAppService(
 		Columns(("routeCode", "Route Code"), ("route", "Route"), ("capacity", "Capacity"), ("occupiedSeats", "Occupied"), ("remainingSeats", "Remaining"), ("usagePercent", "Usage %"), ("assignment", "Assignment"), ("vehicle", "Vehicle"), ("driver", "Driver"));
 
 	private static List<TransportReportColumnDto> ApplicationColumns() =>
-		Columns(("applicationDate", "Application Date"), ("applicant", "Applicant"), ("memberCode", "Code"), ("memberType", "Type"), ("requestedStop", "Requested Stop"), ("assignedRoute", "Assigned Route"), ("assignedStop", "Assigned Stop"), ("status", "Status"), ("remarks", "Remarks"));
+		Columns(("applicationDate", "Application Date"), ("applicant", "Applicant"), ("memberCode", "Code"), ("memberType", "Type"), ("requestedStop", "Requested Stop"), ("assignedRoute", "Assigned Route"), ("assignedStop", "Assigned Stop"), ("status", "Status"));
 
 	private static List<TransportReportColumnDto> DueColumns() =>
 		Columns(("memberName", "Member"), ("memberCode", "Code"), ("memberType", "Type"), ("route", "Route"), ("stop", "Stop"), ("period", "Period"), ("dueDate", "Due Date"), ("amount", "Amount"), ("status", "Status"), ("financePostedAt", "Finance Posted At"));
@@ -1337,6 +1370,8 @@ public class TransportDashboardReportAppService(
 	private static string EscapeCsv(string? value)
 	{
 		var text = value ?? string.Empty;
+		var first = text.AsSpan().TrimStart();
+		if (!first.IsEmpty && first[0] is '=' or '+' or '-' or '@') text = "'" + text;
 		if (!text.Contains('"') && !text.Contains(',') && !text.Contains('\n') && !text.Contains('\r'))
 		{
 			return text;

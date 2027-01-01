@@ -1,4 +1,6 @@
 using System;
+using System.IO;
+using System.IO.Compression;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -664,12 +666,28 @@ public class AttendanceImportApi_Tests(ShikshaMitraApiTestFactory factory) : Att
 		response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
 	}
 
-	[Fact]
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
 	[TestTier(TestTraits.Tiers.Important)]
-	public async Task Should_Return_Error_For_Malformed_File()
+	public async Task Should_Return_Error_For_Malformed_File(bool excessiveEntries)
 	{
 		using var content = new MultipartFormDataContent();
-		var file = new ByteArrayContent(Encoding.UTF8.GetBytes("not-an-excel-file"));
+		var bytes = Encoding.UTF8.GetBytes("not-an-excel-file");
+		if (excessiveEntries)
+		{
+			using var template = await Client.GetAsync($"{BaseUrl}/template");
+			template.EnsureSuccessStatusCode();
+			using var workbook = new MemoryStream();
+			workbook.Write(await template.Content.ReadAsByteArrayAsync());
+			workbook.Position = 0;
+			using (var archive = new ZipArchive(workbook, ZipArchiveMode.Update, leaveOpen: true))
+			{
+				for (var index = 0; index < 513; index++) archive.CreateEntry($"customXml/item{index}.xml");
+			}
+			bytes = workbook.ToArray();
+		}
+		var file = new ByteArrayContent(bytes);
 		file.Headers.ContentType = new MediaTypeHeaderValue("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
 		var fileName = $"broken-{Guid.NewGuid():N}.xlsx";
 		content.Add(file, "File", fileName);

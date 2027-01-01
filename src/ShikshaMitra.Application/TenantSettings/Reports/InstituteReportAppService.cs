@@ -12,13 +12,15 @@ using Volo.Abp.BackgroundJobs;
 using Volo.Abp.BlobStoring;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Application.Dtos;
+using Volo.Abp.Uow;
 
 namespace ShikshaMitra.TenantSettings.Reports;
 
 [RemoteService(false)]
 public partial class InstituteReportAppService(InstituteReportData data, InstituteReportAccess access,
 	InstituteReportPlanner planner, InstituteReportApproval approval, IRepository<InstituteReportJob, Guid> jobs,
-	IBackgroundJobManager background, IBlobContainer blobs, IUserScopeService scopes) : ApplicationService, IInstituteReportAppService
+	IBackgroundJobManager background, IBlobContainer blobs, IUserScopeService scopes,
+	IUnitOfWorkManager units) : ApplicationService, IInstituteReportAppService
 {
 	private Guid User => CurrentUser.Id ?? throw new AbpAuthorizationException();
 	private Guid Tenant => CurrentTenant.Id ?? throw new AbpAuthorizationException("Select a school workspace.");
@@ -44,21 +46,42 @@ public partial class InstituteReportAppService(InstituteReportData data, Institu
 		return list;
 	}
 	public async Task<InstituteReportJobDto> GetExportAsync(Guid jobId) => Map(await AuthorizedJobAsync(jobId));
+	public async Task RevokeDownloadAsync(Guid jobId)
+	{
+		await access.EnsureAsync(User, generate: true, refresh: true);
+		var job = await AuthorizedJobAsync(jobId);
+		if (job.RevokeDownload(Clock.Now))
+			await jobs.UpdateAsync(job, autoSave: true);
+	}
+
 	public async Task<AcademicReportDownloadDto> DownloadAsync(Guid jobId)
 	{
 		await access.EnsureAsync(User, refresh: true);
 		var job = await AuthorizedJobAsync(jobId);
+		if (job.Status == "Revoked") throw new AbpAuthorizationException();
 		if (job.Status != "Completed" || job.BlobName == null || job.ExpiresAt <= Clock.Now) throw new BusinessException("InstituteReports:FileUnavailable", "The report is not ready or has expired. Generate it again if needed.");
 		var request = Read(job);
-		await access.EnsureAsync(User, request.ReportType);
-		// A scope change must invalidate a previously generated academic file, even if its report grant remains.
-		if (InstituteReportCatalog.RequiresScopeStamp(request.ReportType))
-		{
-			var hash = InstituteReportFiles.ScopeHash(await scopes.GetUserScopeAsync(User));
-			if (!job.BlobName.Contains(hash, StringComparison.Ordinal)) throw new AbpAuthorizationException("Report data or access changed. Generate the report again.");
-		}
+		await EnsureFileScopeAsync(request.ReportType, job.BlobName);
 		var bytes = await blobs.GetAllBytesOrNullAsync(job.BlobName) ?? throw new BusinessException("InstituteReports:FileUnavailable");
+
+		// The initial unit of work caches the owner's grants and division assignments.
+		using var release = units.Begin(requiresNew: true, isTransactional: false);
+		await access.EnsureAsync(User, request.ReportType, refresh: true);
+		await EnsureFileScopeAsync(request.ReportType, job.BlobName);
+		var now = Clock.Now;
+		if (!await jobs.AnyAsync(x => x.Id == jobId && x.TenantId == Tenant && x.RequestedBy == User
+			&& x.Status == "Completed" && x.BlobName == job.BlobName && x.ExpiresAt > now))
+			throw new AbpAuthorizationException();
+		await release.CompleteAsync();
 		return new AcademicReportDownloadDto { Bytes = bytes, ContentType = InstituteReportFiles.ContentType(request.Format), FileName = Map(job).FileName! };
+	}
+
+	private async Task EnsureFileScopeAsync(string reportType, string blobName)
+	{
+		if (!InstituteReportCatalog.RequiresScopeStamp(reportType)) return;
+		var hash = InstituteReportFiles.ScopeHash(await scopes.GetUserScopeAsync(User));
+		if (!blobName.Contains(hash, StringComparison.Ordinal))
+			throw new AbpAuthorizationException("Report data or access changed. Generate the report again.");
 	}
 	public async Task<InstituteAiPlanResult> PlanAsync(InstituteAiPlanInput input)
 	{

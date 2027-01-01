@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -86,7 +87,8 @@ public class EmployeeWelcomeApi_Tests(EmployeeWelcomeApi_Tests.WelcomeFactory fa
 					new OpenIddictApplicationDescriptor
 					{
 						ClientId = clientId, ClientType = OpenIddictConstants.ClientTypes.Public,
-						Permissions = { OpenIddictConstants.Permissions.Endpoints.Token, OpenIddictConstants.Permissions.GrantTypes.Password }
+						Permissions = { OpenIddictConstants.Permissions.Endpoints.Token, OpenIddictConstants.Permissions.GrantTypes.Password,
+							OpenIddictConstants.Permissions.Prefixes.Scope + "ShikshaMitra" }
 					});
 				await unit.CompleteAsync();
 			}
@@ -118,6 +120,9 @@ public class EmployeeWelcomeApi_Tests(EmployeeWelcomeApi_Tests.WelcomeFactory fa
 			wrongSchool.BaseAddress = owner.BaseAddress;
 			using var outside = await wrongSchool.PostAsJsonAsync(url, input);
 			outside.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+			using var weakPassword = await owner.PostAsJsonAsync(url, new { employee.UserId, resetToken, password = "Password1!" });
+			weakPassword.IsSuccessStatusCode.ShouldBeFalse();
+			(await weakPassword.Content.ReadAsStringAsync()).ShouldContain("PasswordCommonOrCompromised");
 			using var reset = await owner.PostAsJsonAsync(url, input);
 			reset.EnsureSuccessStatusCode();
 			using var replay = await owner.PostAsJsonAsync(url,
@@ -125,13 +130,20 @@ public class EmployeeWelcomeApi_Tests(EmployeeWelcomeApi_Tests.WelcomeFactory fa
 			replay.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 			using var login = await LoginAsync(input.password);
 			login.StatusCode.ShouldBe(HttpStatusCode.OK);
-			(await login.Content.ReadFromJsonAsync<JsonElement>()).TryGetProperty("access_token", out _).ShouldBeTrue();
+			(await login.Content.ReadFromJsonAsync<JsonElement>()).TryGetProperty("access_token", out var accessToken).ShouldBeTrue();
+			owner.DefaultRequestHeaders.Remove("X-Skip-Auth");
+			owner.DefaultRequestHeaders.Add("X-Test-Real-Bearer", "true");
+			owner.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", accessToken.GetString());
+			using var weakChange = await owner.PostAsJsonAsync("/api/account/my-profile/change-password",
+				new { currentPassword = input.password, newPassword = "Password1!" });
+			weakChange.IsSuccessStatusCode.ShouldBeFalse();
+			(await weakChange.Content.ReadAsStringAsync()).ShouldContain("PasswordCommonOrCompromised");
 
 			Task<HttpResponseMessage> LoginAsync(string password) => owner.PostAsync("/connect/token",
 				new FormUrlEncodedContent(new Dictionary<string, string>
 				{
 					["grant_type"] = "password", ["client_id"] = clientId,
-					["username"] = username, ["password"] = password
+					["username"] = username, ["password"] = password, ["scope"] = "ShikshaMitra"
 				}));
 		}
 	}

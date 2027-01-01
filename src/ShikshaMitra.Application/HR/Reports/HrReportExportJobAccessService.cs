@@ -50,6 +50,7 @@ public class HrReportExportJobAccessService(
 		await scopeAuthorizationService.EnsureRecipientCanAccessExportAsync(job, userId);
 		var source = HrReportStoredExportRequestSerializer.DeserializeRequest(job.RequestJson)?.DataSource;
 		if (source is not ("payroll_register" or "payroll_statement")) throw new AbpAuthorizationException();
+		await access.EnsureExportAsync(userId);
 		await access.EnsureAsync(source, userId);
 		return job;
 	}
@@ -63,6 +64,7 @@ public class HrReportExportJobAccessService(
 		}
 		var source = HrReportStoredExportRequestSerializer.DeserializeRequest(job.RequestJson)?.DataSource;
 		if (source is not ("payroll_register" or "payroll_statement")) throw new AbpAuthorizationException();
+		await access.EnsureExportAsync(userId);
 		await access.EnsureAsync(source, userId);
 
 		return job;

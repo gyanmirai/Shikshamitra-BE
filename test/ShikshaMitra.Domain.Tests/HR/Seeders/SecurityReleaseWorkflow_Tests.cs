@@ -73,12 +73,22 @@ public class SecurityReleaseWorkflow_Tests
 	}
 
 	[Fact]
-	public void Reusable_Security_Workflow_Preserves_Main_Only_Regression_Gates()
+	public void Security_Workflow_Allows_Read_Only_Main_Pull_Requests_And_Main_Calls()
 	{
 		var root = FindRepositoryRoot();
 		var security = ReadWorkflow(root, "security-regression.yml");
-		Assert.Matches(@"\A\s*workflow_call:\s*\z", ReadTopLevelBlock(security, "on"));
-		AssertEveryJobRequiresMain(security);
+		Assert.Matches(@"\A\s*workflow_call:\s*pull_request:\s*branches:\s*\[main\]\s*\z", ReadTopLevelBlock(security, "on"));
+		AssertEveryJobRequiresMain(security, allowSecurityReview: true);
+		Assert.Matches(@"\A\s*contents: read\s*\z", ReadTopLevelBlock(security, "permissions"));
+		Assert.DoesNotContain("secrets.", security);
+		Assert.DoesNotContain("pull_request_target", security);
+		Assert.DoesNotContain(": write", security);
+		Assert.Contains("source-security:", security);
+		Assert.Contains("--redact=100", security);
+		Assert.Contains("NuGetAuditMode=all", security);
+		Assert.Contains("AnalysisModeSecurity: All", security);
+		Assert.Equal(2, Regex.Matches(security, "persist-credentials: false").Count);
+		Assert.Contains("if: github.ref == 'refs/heads/main' && (failure() || cancelled())", security);
 		Assert.Matches(@"(?m)^\s+security-backend:\s*$", security);
 		using var globalJson = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "global.json")));
 		var sdk = globalJson.RootElement.GetProperty("sdk");
@@ -90,9 +100,13 @@ public class SecurityReleaseWorkflow_Tests
 		Assert.Contains("DOTNET_GCHeapCount: '2'", security);
 		Assert.Contains("dotnet build --configuration Release --no-restore -m:1 -p:UseSharedCompilation=false test/ShikshaMitra.EntityFrameworkCore.Tests", security);
 		Assert.Contains("dotnet build --configuration Release --no-restore -m:1 -p:UseSharedCompilation=false test/ShikshaMitra.HttpApi.Tests", security);
-		var testCommands = Regex.Matches(security, @"(?m)^\s+dotnet test [^\r\n]+");
-		Assert.NotEmpty(testCommands);
-		Assert.All(testCommands, command => Assert.Contains("--no-build", command.Value));
+		var runner = File.ReadAllText(Path.Combine(root, "scripts", "testing", "run-security-tests.py"));
+		Assert.Contains("\"dotnet\", \"test\", args.project, \"-c\", \"Release\", \"--no-build\"", runner);
+		Assert.Contains("check_results(report, names)", runner);
+		Assert.DoesNotContain("dotnet test ", security);
+		var checkedSuites = Regex.Matches(security, @"python3 scripts/testing/run-security-tests\.py test/\S+\s+(?:--report (?:http|application)\s+)?--filter ");
+		Assert.NotEmpty(checkedSuites);
+		Assert.Equal(Regex.Matches(security, "--filter ").Count, checkedSuites.Count);
 		Assert.Contains("--filter \"FullyQualifiedName~CanonicalStudentFeeAssignmentPostgres_Tests|FullyQualifiedName~LegacyMigrationBaselineBridge_Tests\"", security);
 		Assert.Contains("--filter \"FullyQualifiedName~EsiFullDemoConfigurationSeederContributor_Integration_Tests\"", security);
 		Assert.Contains("FullyQualifiedName~SecurityReleaseWorkflow_Tests", security);
@@ -107,9 +121,9 @@ public class SecurityReleaseWorkflow_Tests
 		Assert.Contains("FINANCE_MIGRATION_TEST_POSTGRES:", security);
 	}
 
-	private static string FindRepositoryRoot()
+	private static string FindRepositoryRoot([System.Runtime.CompilerServices.CallerFilePath] string sourceFile = "")
 	{
-		var directory = new DirectoryInfo(AppContext.BaseDirectory);
+		var directory = new DirectoryInfo(File.Exists(sourceFile) ? Path.GetDirectoryName(sourceFile)! : AppContext.BaseDirectory);
 		while (directory != null && !File.Exists(Path.Combine(directory.FullName, ".github", "workflows", "deploy.yml")))
 			directory = directory.Parent;
 		Assert.NotNull(directory);
@@ -126,7 +140,7 @@ public class SecurityReleaseWorkflow_Tests
 		return block.Groups["body"].Value;
 	}
 
-	private static void AssertEveryJobRequiresMain(string workflow)
+	private static void AssertEveryJobRequiresMain(string workflow, bool allowSecurityReview = false)
 	{
 		var jobs = ReadTopLevelBlock(workflow, "jobs");
 		var firstJob = Regex.Match(jobs, @"(?m)^(?<indent> +)[\w-]+:[ \t]*\r?$");
@@ -140,7 +154,10 @@ public class SecurityReleaseWorkflow_Tests
 			var body = job.Groups["body"].Value;
 			var firstProperty = Regex.Match(body, @"(?m)^(?<indent> +)[\w-]+:");
 			Assert.True(firstProperty.Success, $"Job '{job.Groups["name"].Value}' must define job properties.");
-			Assert.Matches($@"(?m)^{firstProperty.Groups["indent"].Value}if: github\.ref == 'refs/heads/main'[ \t]*\r?$", body);
+			var condition = "github.ref == 'refs/heads/main'";
+			if (allowSecurityReview)
+				condition += " || (github.event_name == 'pull_request' && github.base_ref == 'main')";
+			Assert.Matches($@"(?m)^{firstProperty.Groups["indent"].Value}if: {Regex.Escape(condition)}[ \t]*\r?$", body);
 		}
 	}
 }

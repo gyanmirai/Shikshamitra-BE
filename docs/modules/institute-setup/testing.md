@@ -3,7 +3,7 @@ module: institute-setup
 domain: testing
 content_type: Troubleshooting
 status: canonical
-updated_on: 2026-12-13
+updated_on: 2027-01-01
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -11,6 +11,12 @@ audience: humans-and-agents
 # Validate Institute Setup backend changes
 
 TL;DR: run the docs validator for documentation changes and targeted Tenant Settings or Academic tests for behavior changes.
+
+## Report downloads and school holds
+
+Run the [report incident drill](../../../scripts/deployment/report-incident-drill.md) with synthetic accounts. The [concurrent download tests](../../../test/ShikshaMitra.HttpApi.Tests/TenantSettings/InstituteReportApi_Tests.ConcurrentDownload.cs) pause after storage opens the report stream. Revoke the job, suspend the owner, change their division or remove the source permission in separate cases. Each request must return 403 without an attachment. The permission case uses the test grant header. Verify real role propagation separately in staging.
+
+For both ordinary and revoked reports, confirm that expiry prevents download while a school hold preserves the original bytes. Removing the hold and running cleanup must remove both the stored file and its job reference. Already delivered copies still require the incident procedure.
 
 ## Academic date synchronization
 

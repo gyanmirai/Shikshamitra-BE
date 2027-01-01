@@ -107,6 +107,9 @@ public class HostSessionContextDto
 	public string AccountMode { get; set; } = string.Empty;
 	public Guid? TenantId { get; set; }
 	public bool CanViewTenants { get; set; }
+	public bool CanRecoverHostAccounts { get; set; }
+	public bool CanRequestSchoolDiagnostics { get; set; }
+	public bool CanManageSchoolDiagnostics { get; set; }
 	public bool CanCreateTenants { get; set; }
 	public bool CanUpdateTenants { get; set; }
 	public bool CanManageTenantStatus { get; set; }

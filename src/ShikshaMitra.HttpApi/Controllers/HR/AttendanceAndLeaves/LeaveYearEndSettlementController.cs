@@ -38,8 +38,10 @@ public class LeaveYearEndSettlementController(
 	public Task<LeaveYearEndSettlementRunDto> GetAsync([FromRoute] Guid runId) =>
 		appService.GetAsync(runId);
 
+	[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 	[HttpGet("{runId:guid}/export")]
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.LeaveManagement_SettingLeavePolicy.View)]
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.Reports.Export)]
 	public Task<List<LeaveYearEndSettlementItemDto>> GetExportAsync(
 		[FromRoute] Guid runId, [FromQuery] LeaveYearEndSettlementRowsRequest input) =>
 		appService.GetExportAsync(runId, input);

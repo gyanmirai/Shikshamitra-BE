@@ -3,6 +3,10 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.Security.Permissions;
+using ShikshaMitra.Security.Authenticator;
+using Volo.Abp.Identity;
+using Volo.Abp.Security.Claims;
+using Volo.Abp.Users;
 using Volo.Abp.Authorization.Permissions;
 using Volo.Abp.MultiTenancy;
 using Volo.Abp.SimpleStateChecking;
@@ -32,13 +36,23 @@ public class HostSessionAppService(InitialSetupStructureReader setup,
 			{
 				if (!memberships.TryGetValue(userId, out var roles)) throw new AbpAuthorizationException();
 				var isAdmin = roles.Contains(AdminPermissionAccess.RoleName, StringComparer.OrdinalIgnoreCase);
-				return await ReadSchoolAsync(await ReadPermissionsAsync(userId, isAdmin));
+				var permissions = await ReadPermissionsAsync(userId, isAdmin);
+				var result = await ReadSchoolAsync(permissions);
+				result.CanManageSchoolDiagnostics = isAdmin && CurrentUser.FindClaim(AbpClaimTypes.ImpersonatorUserId) == null &&
+					permissions.Any(p => p.Name == HostTenantConsts.ManageSupport && p.IsGranted);
+				return result;
 			});
 		}
-		await LazyServiceProvider.LazyGetRequiredService<HostIdentityGuard>().CheckAsync();
+		var host = await LazyServiceProvider.LazyGetRequiredService<HostIdentityGuard>().CheckAsync();
 		return new HostSessionContextDto
 		{
 			AccountMode = "host",
+			CanRecoverHostAccounts = CurrentUser.FindClaim(AbpClaimTypes.ImpersonatorUserId) == null &&
+				await AuthorizationService.IsGrantedAsync(IdentityPermissions.Users.Update) &&
+				await EnrolledAdministrator.IsEligibleAsync(LazyServiceProvider.LazyGetRequiredService<IdentityUserManager>(), host, null),
+			CanRequestSchoolDiagnostics = host.TwoFactorEnabled && !host.ShouldChangePasswordOnNextLogin &&
+				CurrentUser.FindClaim(AbpClaimTypes.ImpersonatorUserId) == null &&
+				await AuthorizationService.IsGrantedAsync(HostTenantConsts.SupportDiagnostics),
 			CanViewTenants = await AuthorizationService.IsGrantedAsync(TenantManagementPermissions.Tenants.Default),
 			CanCreateTenants = await AuthorizationService.IsGrantedAsync(TenantManagementPermissions.Tenants.Create),
 			CanUpdateTenants = await AuthorizationService.IsGrantedAsync(TenantManagementPermissions.Tenants.Update),

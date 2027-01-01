@@ -32,6 +32,7 @@ public class AttendanceRegisterExportsController(IAttendanceRegisterExportAppSer
 
 	[HttpGet("exports/{id:guid}/download")]
 	[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+	[Authorize(P.Add)]
 	public async Task<IActionResult> Download(Guid id)
 	{
 		var file = await reports.DownloadAsync(id);

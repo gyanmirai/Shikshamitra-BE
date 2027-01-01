@@ -36,6 +36,8 @@ public class AdmissionReportsController(IAdmissionReportAppService reports) : Ab
 		Result.Success(await reports.GetListAsync(input));
 
 	[HttpGet("exports/{id:guid}/download")]
+	[Authorize(P.Add)]
+	[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 	public async Task<IActionResult> Download(Guid id)
 	{
 		var file = await reports.DownloadAsync(id);

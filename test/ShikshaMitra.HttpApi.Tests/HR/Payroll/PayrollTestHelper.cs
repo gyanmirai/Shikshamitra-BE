@@ -22,6 +22,9 @@ public static class PayrollTestHelper
 {
 	internal static async Task<Guid> CreatePayrollBankForMonthAsync(
 		ShikshaMitraApiTestFactory factory, HttpClient client, DateTime month)
+		=> await CreatePayrollBankAsync(client, await ResolvePayrollYearAsync(factory, month));
+
+	internal static async Task<Guid> ResolvePayrollYearAsync(ShikshaMitraApiTestFactory factory, DateTime month)
 	{
 		Guid academicYearId;
 		using (var scope = factory.Services.CreateScope())
@@ -34,7 +37,7 @@ public static class PayrollTestHelper
 				?? throw new InvalidOperationException($"Missing payroll test year for {month:yyyy-MM}.");
 			await unit.CompleteAsync();
 		}
-		return await CreatePayrollBankAsync(client, academicYearId);
+		return academicYearId;
 	}
 
 	internal static async Task<Guid> CreatePayrollBankAsync(HttpClient client, Guid academicYearId, decimal openingBalance = 1_000_000m)

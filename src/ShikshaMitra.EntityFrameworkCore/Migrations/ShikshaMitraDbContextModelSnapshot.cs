@@ -19746,6 +19746,10 @@ namespace ShikshaMitra.Migrations
                     b.Property<string>("BankName")
                         .HasColumnType("text");
 
+                    b.Property<Guid?>("BankReviewVersion")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uuid");
+
                     b.Property<string>("BranchName")
                         .HasColumnType("text");
 
@@ -19756,6 +19760,9 @@ namespace ShikshaMitra.Migrations
                         .HasColumnType("text");
 
                     b.Property<string>("IfscCode")
+                        .HasColumnType("text");
+
+                    b.Property<string>("PendingBankChange")
                         .HasColumnType("text");
 
                     b.Property<string>("PfRule")
@@ -27361,6 +27368,66 @@ namespace ShikshaMitra.Migrations
                         {
                             t.HasCheckConstraint("CK_HR_WorkShifts_Daytime", "\"EndTime\" > \"StartTime\"");
                         });
+                });
+
+            modelBuilder.Entity("ShikshaMitra.HostTenants.SchoolSupportGrant", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("ApprovedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("ApprovedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("CaseId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("ExpiresAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("OperatorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("RevokedAtUtc")
+                        .IsConcurrencyToken()
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("RevokedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("TargetTenantId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OperatorId", "ExpiresAtUtc");
+
+                    b.HasIndex("TargetTenantId", "ApprovedAtUtc");
+
+                    b.HasIndex("TargetTenantId", "CaseId")
+                        .IsUnique();
+
+                    b.ToTable("SchoolSupportGrants", (string)null);
+                });
+
+            modelBuilder.Entity("ShikshaMitra.HostTenants.SchoolSupportRead", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("AccessedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("GrantId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("GrantId", "AccessedAtUtc");
+
+                    b.ToTable("SchoolSupportReads", (string)null);
                 });
 
             modelBuilder.Entity("ShikshaMitra.HostTenants.TenantHrAvailabilityChange", b =>
@@ -51725,6 +51792,15 @@ namespace ShikshaMitra.Migrations
                     b.HasOne("ShikshaMitra.HR.WorkShifts.EmployeeWorkShift", null)
                         .WithMany()
                         .HasForeignKey("WorkShiftId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("ShikshaMitra.HostTenants.SchoolSupportRead", b =>
+                {
+                    b.HasOne("ShikshaMitra.HostTenants.SchoolSupportGrant", null)
+                        .WithMany()
+                        .HasForeignKey("GrantId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

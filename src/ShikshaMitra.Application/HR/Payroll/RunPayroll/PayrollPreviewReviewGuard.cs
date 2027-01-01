@@ -5,12 +5,13 @@ using System.Threading.Tasks;
 using Volo.Abp;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Linq;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
 public class PayrollPreviewReviewGuard(PayrollPreviewRunAppService previews, IPayrollInputRevisionStore revisions,
 	IRepository<PayrollRunReview, Guid> reviews, IRepository<PayrollPreviewEmployee, Guid> employees,
-	PayrollRunSnapshotStore snapshots, PayrollSelfActionGuard selfActions) : ITransientDependency
+	PayrollRunSnapshotStore snapshots, PayrollSelfActionGuard selfActions, IAsyncQueryableExecuter queries) : ITransientDependency
 {
 	public async Task<Dictionary<Guid, PayrollRunItemSnapshot>> EnsureCurrentAsync(Guid previewRunId, string month, Guid? academicYearId, IReadOnlyCollection<Guid>? employeeIds)
 	{
@@ -37,13 +38,22 @@ public class PayrollPreviewReviewGuard(PayrollPreviewRunAppService previews, IPa
 		return active;
 	}
 
-	public async Task EnsureReviewedAsync(Guid previewRunId, IReadOnlyCollection<Guid> employeeIds)
+	public async Task EnsureReviewedAsync(Guid previewRunId, IReadOnlyCollection<Guid> employeeIds, Guid finalizer)
 	{
 		var run = await previews.GetAuthorizedRunAsync(previewRunId);
 		if (!run.HasCurrentCalculationVersion)
 			throw new BusinessException(HRErrorCodes.PayrollPreviewStale);
 		var ids = employeeIds.Distinct().ToList();
-		if (await reviews.CountAsync(x => x.PreviewRunId == previewRunId && ids.Contains(x.EmployeeId)) != ids.Count)
-			throw new BusinessException(HRErrorCodes.PayrollReviewRequiredBeforeLock);
+		using (reviews.DisableTracking())
+		{
+			var rows = await queries.ToListAsync((await reviews.GetQueryableAsync())
+				.Where(x => x.PreviewRunId == previewRunId && ids.Contains(x.EmployeeId))
+				.Select(x => new { x.EmployeeId, x.ReviewedByUserId }));
+			if (rows.Count != ids.Count || rows.Select(x => x.EmployeeId).Distinct().Count() != ids.Count ||
+				rows.Any(x => x.ReviewedByUserId == Guid.Empty))
+				throw new BusinessException(HRErrorCodes.PayrollReviewRequiredBeforeLock);
+			if (finalizer == Guid.Empty || rows.Any(x => x.ReviewedByUserId == finalizer))
+				throw new BusinessException(HRErrorCodes.PayrollIndependentFinalizerRequired);
+		}
 	}
 }

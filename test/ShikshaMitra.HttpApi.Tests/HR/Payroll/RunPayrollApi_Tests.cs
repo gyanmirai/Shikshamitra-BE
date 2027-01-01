@@ -46,6 +46,7 @@ namespace ShikshaMitra.HR.Payroll;
 public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixture<PayrollWorkflowPostgresTestFactory>
 {
 	private const string BaseUrl = "/api/payroll/run";
+	private static readonly Guid FinalizerId = Guid.NewGuid();
 	private const string ReviewUrl = "/api/payroll/run/reviews";
 	private const string PayrollMonth = "2026-04";
 	private readonly Dictionary<string, Guid> _previewRuns = new();
@@ -1004,7 +1005,8 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 			var reviewBody = await reviewResponse.Content.ReadAsStringAsync();
 			reviewResponse.StatusCode.ShouldBe(HttpStatusCode.OK, reviewBody);
 
-			var lockResponse = await Client.PostAsJsonAsync(
+			using var finalizer = CreateClientAs(FinalizerId);
+			var lockResponse = await finalizer.PostAsJsonAsync(
 				BaseUrl,
 				new RunPayrollRequest
 				{
@@ -1752,17 +1754,20 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 		await AssertPayrollReviewInvalidatedAsync(employeeId, PayrollMonth);
 	}
 
-	private async Task<(Guid EmployeeId, RunPayrollResponse Preview)> PrepareReviewAsync(string suffix)
+	private async Task<(Guid EmployeeId, RunPayrollResponse Preview)> PrepareReviewAsync(string suffix, DateOnly? period = null)
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 		var name = $"Review{suffix}";
+		var start = period ?? new DateOnly(2026, 4, 1);
+		var month = start.ToString("yyyy-MM", System.Globalization.CultureInfo.InvariantCulture);
 		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, name,
-			dateOfJoining: new DateTime(2026, 4, 1, 0, 0, 0, DateTimeKind.Utc));
+			dateOfJoining: start.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc));
 		await AssignSalaryStructureAsync(employee.Id, name);
 		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
-		await SeedAttendanceOnDateAsync(employee.Id, new DateOnly(2026, 4, 6));
-		await CompleteMonthAsync(employee.Id, new DateOnly(2026, 4, 6));
-		var preview = await GetPayrollPreviewAsync(PayrollMonth, forceRefresh: true);
+		if (period is null)
+			await SeedAttendanceOnDateAsync(employee.Id, start.AddDays(5));
+		await CompleteMonthAsync(employee.Id, start, present: period.HasValue);
+		var preview = await GetPayrollPreviewAsync(month, forceRefresh: true);
 		preview.Items.Single(row => row.EmployeeId == employee.Id).ReviewStatus.ShouldBe(ReviewStatuses.Pending);
 		return (employee.Id, preview);
 	}
@@ -1777,7 +1782,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 	{
 		var command = new PayrollRunReviewRequest
 		{
-			Month = PayrollMonth, PreviewRunId = preview.PreviewRunId!.Value,
+			Month = preview.Readiness.Month, PreviewRunId = preview.PreviewRunId!.Value,
 			EmployeeIds = [employeeId], OperationId = Guid.NewGuid()
 		};
 		async Task<string> SendAsync()
@@ -1842,6 +1847,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 	private async Task<HttpResponseMessage> RequestPreviewAsync(string options)
 	{
 		var query = QueryHelpers.ParseQuery(options[(options.IndexOf('?') + 1)..]);
+		await EnsureTenantWideTestScopeAsync(FinalizerId);
 		using var start = await Client.PostAsJsonAsync($"{BaseUrl}/previews", new StartPayrollPreviewRequest
 		{
 			Month = query["month"].ToString(),
@@ -1975,8 +1981,11 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 		};
 	}
 
-	private async Task<HttpResponseMessage> LockAsync(Guid employeeId, string month) =>
-		await Client.PostAsJsonAsync(BaseUrl, await CreateFundedLockAsync(employeeId, month), JsonOptions);
+	private async Task<HttpResponseMessage> LockAsync(Guid employeeId, string month)
+	{
+		using var finalizer = CreateClientAs(FinalizerId);
+		return await finalizer.PostAsJsonAsync(BaseUrl, await CreateFundedLockAsync(employeeId, month), JsonOptions);
+	}
 
 	private async Task ReviewAndLockPayrollAsync(Guid employeeId, string month)
 	{
@@ -1994,21 +2003,22 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 		await AssertSnapshotAdjustmentsMatchAsync(employeeId, month);
 
 		var request = await CreateFundedLockAsync(employeeId, month);
+		using var finalizer = CreateClientAs(FinalizerId);
 		var receiptUrl = $"{BaseUrl}/locks/{request.OperationId}";
-		(await Client.GetAsync(receiptUrl)).StatusCode.ShouldBe(HttpStatusCode.NotFound);
-		var lockResponse = await Client.PostAsJsonAsync(BaseUrl, request, JsonOptions);
+		(await finalizer.GetAsync(receiptUrl)).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+		var lockResponse = await finalizer.PostAsJsonAsync(BaseUrl, request, JsonOptions);
 		var lockBody = await lockResponse.Content.ReadAsStringAsync();
 		lockResponse.StatusCode.ShouldBe(HttpStatusCode.OK, lockBody);
 
-		var receipt = await Client.GetAsync(receiptUrl);
+		var receipt = await finalizer.GetAsync(receiptUrl);
 		receipt.StatusCode.ShouldBe(HttpStatusCode.OK);
 		(await receipt.Content.ReadAsStringAsync()).ShouldBe(lockBody);
-		var retry = await Client.PostAsJsonAsync(BaseUrl, request, JsonOptions);
+		var retry = await finalizer.PostAsJsonAsync(BaseUrl, request, JsonOptions);
 		retry.StatusCode.ShouldBe(HttpStatusCode.OK);
 		(await retry.Content.ReadAsStringAsync()).ShouldBe(lockBody);
 
 		request.SectionReviewOverrideReason = "Different operation";
-		var conflict = await Client.PostAsJsonAsync(BaseUrl, request, JsonOptions);
+		var conflict = await finalizer.PostAsJsonAsync(BaseUrl, request, JsonOptions);
 		(await conflict.Content.ReadAsStringAsync()).ShouldContain("PAYROLL_COMMAND_KEY_CONFLICT");
 	}
 
@@ -2902,7 +2912,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 		}
 	}
 
-	private async Task CompleteMonthAsync(Guid employeeId, DateOnly date)
+	private async Task CompleteMonthAsync(Guid employeeId, DateOnly date, bool present = false)
 	{
 		using var scope = Factory.Services.CreateScope();
 		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
@@ -2919,7 +2929,8 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 				{
 					TenantId = tenantId, EmployeeId = employeeId, AttendanceDate = day,
 					EducationMediumStageId = EmployeeTestHelper.DefaultMediumStageId,
-					StatusType = EmployeeAttendanceStatusType.FullDayLeave, Remarks = "Explicit absence"
+					StatusType = present ? EmployeeAttendanceStatusType.Present : EmployeeAttendanceStatusType.FullDayLeave,
+					Remarks = present ? "Full month attendance" : "Explicit absence"
 				});
 		await unit.CompleteAsync();
 	}

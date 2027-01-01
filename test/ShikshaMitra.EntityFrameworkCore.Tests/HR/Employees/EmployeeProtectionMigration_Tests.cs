@@ -15,6 +15,7 @@ using Npgsql;
 using ShikshaMitra.Employees;
 using ShikshaMitra.EntityFrameworkCore;
 using Shouldly;
+using Volo.Abp.Security.Encryption;
 using Xunit;
 
 namespace ShikshaMitra.HR.Employees;
@@ -28,7 +29,7 @@ public sealed class EmployeeProtectionMigrationPostgresFactAttribute : FactAttri
 	}
 }
 
-public class EmployeeProtectionMigration_Tests
+public class EmployeeProtectionMigration_Tests : ShikshaMitraEntityFrameworkCoreTestBase
 {
 	private const string Migration = "20261223080725_ProtectEmployeeDataAndScopePayrollMonths";
 	private const string MaintenanceSetting = "ShikshaMitra:Deployment:HrProtectionMaintenanceConfirmed";
@@ -56,7 +57,7 @@ public class EmployeeProtectionMigration_Tests
 		await db.Database.ExecuteSqlRawAsync(OldSchema);
 		var history = db.GetService<IHistoryRepository>();
 		await db.Database.ExecuteSqlRawAsync(history.GetCreateScript());
-		foreach (var id in db.Database.GetMigrations().TakeWhile(id => id != Migration))
+		foreach (var id in db.Database.GetMigrations().Where(id => id != Migration))
 			await db.Database.ExecuteSqlRawAsync(history.GetInsertScript(new HistoryRow(id, "10.0.16")));
 		await db.Database.ExecuteSqlInterpolatedAsync($"""
 			INSERT INTO "AppEmployees" ("Id", "TenantId", "PanNo", "AdharNo", "BankDetails_BankName",
@@ -73,6 +74,7 @@ public class EmployeeProtectionMigration_Tests
 		var approval = new Dictionary<string, string?> { [MaintenanceSetting] = "false" };
 		var configuration = new ConfigurationBuilder().AddInMemoryCollection(approval).Build();
 		await using var provider = new ServiceCollection().AddSingleton(db).AddSingleton<IConfiguration>(configuration)
+			.AddSingleton(GetRequiredService<IStringEncryptionService>())
 			.AddLogging().BuildServiceProvider();
 		var migrator = new EntityFrameworkCoreShikshaMitraDbSchemaMigrator(provider);
 		(await Should.ThrowAsync<InvalidOperationException>(migrator.MigrateAsync)).Message.ShouldContain("coordinated maintenance");
@@ -80,58 +82,53 @@ public class EmployeeProtectionMigration_Tests
 		configuration[MaintenanceSetting] = "true";
 		(await Should.ThrowAsync<InvalidOperationException>(migrator.MigrateAsync)).Message.ShouldContain("checksum");
 		(await db.Database.GetAppliedMigrationsAsync()).ShouldNotContain(Migration);
-		(await ScalarAsync<long>(connection.ConnectionString, "SELECT count(*) FROM information_schema.columns WHERE table_name = 'AppEmployees' AND column_name = 'PanLookup'"))
+		(await ProtectionRecovery.ScalarAsync<long>(connection.ConnectionString, () => new("SELECT count(*) FROM information_schema.columns WHERE table_name = 'AppEmployees' AND column_name = 'PanLookup'")))
 			.ShouldBe(0);
-		(await ScalarAsync<string>(connection.ConnectionString, "SELECT \"PanNo\" FROM \"AppEmployees\"")).ShouldBe(Pan);
-		(await ScalarAsync<byte[]>(connection.ConnectionString, "SELECT \"Pdf\" FROM \"HR_PayslipDocuments\"")).ShouldBe(Pdf);
+		(await ProtectionRecovery.ScalarAsync<string>(connection.ConnectionString, () => new("SELECT \"PanNo\" FROM \"AppEmployees\""))).ShouldBe(Pan);
+		(await ProtectionRecovery.ScalarAsync<byte[]>(connection.ConnectionString, () => new("SELECT \"Pdf\" FROM \"HR_PayslipDocuments\""))).ShouldBe(Pdf);
 		var sha = Convert.ToHexString(SHA256.HashData(Pdf));
 		await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE \"HR_PayslipDocuments\" SET \"Sha256\" = {sha} WHERE \"Id\" = {Document}");
 		await migrator.MigrateAsync();
+		await ProtectionRecovery.RestoreIfRequestedAsync(connection);
+		db.Database.SetConnectionString(connection.ConnectionString);
 		(await db.Database.GetPendingMigrationsAsync()).ShouldBeEmpty();
-		(await ScalarAsync<long>(connection.ConnectionString, "SELECT count(*) FROM \"AppEmployees\"")).ShouldBe(2);
-		(await ScalarAsync<long>(connection.ConnectionString, "SELECT count(*) FROM \"AppEmployeePayrollDetails\"")).ShouldBe(1);
-		(await ScalarAsync<long>(connection.ConnectionString, "SELECT count(*) FROM \"HR_PayslipDocuments\"")).ShouldBe(1);
-		(await ScalarAsync<long>(connection.ConnectionString, "SELECT count(*) FROM \"AppEmployees\" WHERE \"EmployeeCode\" = 'QA-LEGACY'")).ShouldBe(1);
+		(await ProtectionRecovery.ScalarAsync<long>(connection.ConnectionString, () => new("SELECT count(*) FROM \"AppEmployees\""))).ShouldBe(2);
+		(await ProtectionRecovery.ScalarAsync<long>(connection.ConnectionString, () => new("SELECT count(*) FROM \"AppEmployeePayrollDetails\""))).ShouldBe(1);
+		(await ProtectionRecovery.ScalarAsync<long>(connection.ConnectionString, () => new("SELECT count(*) FROM \"HR_PayslipDocuments\""))).ShouldBe(1);
+		(await ProtectionRecovery.ScalarAsync<long>(connection.ConnectionString, () => new("SELECT count(*) FROM \"AppEmployees\" WHERE \"EmployeeCode\" = 'QA-LEGACY'"))).ShouldBe(1);
 		var protection = new EmployeeFieldProtection(Environment.GetEnvironmentVariable("SHIKSHAMITRA_HR_ACTIVE_KEY"),
 			Environment.GetEnvironmentVariable("SHIKSHAMITRA_HR_LOOKUP_KEY"),
 			id => Environment.GetEnvironmentVariable($"SHIKSHAMITRA_HR_KEY_{id}"));
-		var protectedPan = await ScalarAsync<string>(connection.ConnectionString, "SELECT \"PanNo\" FROM \"AppEmployees\" WHERE \"EmployeeCode\" = 'QA-LEGACY'");
+		var protectedPan = await ProtectionRecovery.ScalarAsync<string>(connection.ConnectionString, () => new("SELECT \"PanNo\" FROM \"AppEmployees\" WHERE \"EmployeeCode\" = 'QA-LEGACY'"));
 		protectedPan.ShouldNotBe(Pan);
 		Encoding.UTF8.GetString(protection.Decrypt(Tenant, "Employee.PanNo", Convert.FromBase64String(protectedPan))).ShouldBe(Pan);
-		(await ScalarAsync<string>(connection.ConnectionString, "SELECT \"PanLookup\" FROM \"AppEmployees\" WHERE \"EmployeeCode\" = 'QA-LEGACY'"))
+		(await ProtectionRecovery.ScalarAsync<string>(connection.ConnectionString, () => new("SELECT \"PanLookup\" FROM \"AppEmployees\" WHERE \"EmployeeCode\" = 'QA-LEGACY'")))
 			.ShouldBe(EmployeeFieldProtection.PanLookup(Tenant, Pan));
-		(await ScalarAsync<string>(connection.ConnectionString, "SELECT \"AdharLookup\" FROM \"AppEmployees\" WHERE \"EmployeeCode\" = 'QA-LEGACY'"))
+		(await ProtectionRecovery.ScalarAsync<string>(connection.ConnectionString, () => new("SELECT \"AdharLookup\" FROM \"AppEmployees\" WHERE \"EmployeeCode\" = 'QA-LEGACY'")))
 			.ShouldBe(EmployeeFieldProtection.AdharLookup(Tenant, Aadhaar));
-		(await ScalarAsync<string>(connection.ConnectionString, "SELECT \"PanLookup\" FROM \"AppEmployees\" WHERE \"EmployeeCode\" = 'QA-OTHER'"))
+		(await ProtectionRecovery.ScalarAsync<string>(connection.ConnectionString, () => new("SELECT \"PanLookup\" FROM \"AppEmployees\" WHERE \"EmployeeCode\" = 'QA-OTHER'")))
 			.ShouldBe(EmployeeFieldProtection.PanLookup(OtherTenant, Pan));
-		(await ScalarAsync<long>(connection.ConnectionString, "SELECT count(DISTINCT \"PanLookup\") FROM \"AppEmployees\"")).ShouldBe(2);
-		(await ScalarAsync<long>(connection.ConnectionString, "SELECT count(*) FROM \"AppEmployees\" WHERE \"EmployeeCode\" = 'QA-OTHER' AND \"BankDetails_AccountNumber\" IS NULL")).ShouldBe(1);
+		(await ProtectionRecovery.ScalarAsync<long>(connection.ConnectionString, () => new("SELECT count(DISTINCT \"PanLookup\") FROM \"AppEmployees\""))).ShouldBe(2);
+		(await ProtectionRecovery.ScalarAsync<long>(connection.ConnectionString, () => new("SELECT count(*) FROM \"AppEmployees\" WHERE \"EmployeeCode\" = 'QA-OTHER' AND \"BankDetails_AccountNumber\" IS NULL"))).ShouldBe(1);
 		foreach (var (field, expected) in new[] { ("BankName", "Synthetic Bank"), ("BranchName", "Synthetic Branch"),
 			("AccountHolderName", "Synthetic Staff"), ("AccountNumber", "0000123456"), ("IfscCode", "QAIF0000001") })
 		{
-			var employeeValue = await ScalarAsync<string>(connection.ConnectionString,
-				$"SELECT \"BankDetails_{field}\" FROM \"AppEmployees\" WHERE \"EmployeeCode\" = 'QA-LEGACY'");
-			var payrollValue = await ScalarAsync<string>(connection.ConnectionString, $"SELECT \"{field}\" FROM \"AppEmployeePayrollDetails\"");
+			var employeeValue = await ProtectionRecovery.ScalarAsync<string>(connection.ConnectionString,
+				() => new("""SELECT to_jsonb(e) ->> @value FROM "AppEmployees" e WHERE "EmployeeCode" = 'QA-LEGACY'"""), "BankDetails_" + field);
+			var payrollValue = await ProtectionRecovery.ScalarAsync<string>(connection.ConnectionString,
+				() => new("""SELECT to_jsonb(p) ->> @value FROM "AppEmployeePayrollDetails" p"""), field);
 			Encoding.UTF8.GetString(protection.Decrypt(Tenant, "Employee." + field, Convert.FromBase64String(employeeValue))).ShouldBe(expected);
 			Encoding.UTF8.GetString(protection.Decrypt(Tenant, "Payroll." + field, Convert.FromBase64String(payrollValue))).ShouldBe(expected);
 		}
-		var protectedPdf = await ScalarAsync<byte[]>(connection.ConnectionString, "SELECT \"Pdf\" FROM \"HR_PayslipDocuments\"");
+		var protectedPdf = await ProtectionRecovery.ScalarAsync<byte[]>(connection.ConnectionString, () => new("SELECT \"Pdf\" FROM \"HR_PayslipDocuments\""));
 		protectedPdf.ShouldNotBe(Pdf);
 		protection.Decrypt(Tenant, "Payslip.Pdf", protectedPdf).ShouldBe(Pdf);
-		(await ScalarAsync<string>(connection.ConnectionString, "SELECT \"Sha256\" FROM \"HR_PayslipDocuments\"")).ShouldBe(sha);
-		var protectedFacts = await ScalarAsync<string>(connection.ConnectionString, "SELECT \"FactsJson\" FROM \"HR_PayslipDocuments\"");
+		(await ProtectionRecovery.ScalarAsync<string>(connection.ConnectionString, () => new("SELECT \"Sha256\" FROM \"HR_PayslipDocuments\""))).ShouldBe(sha);
+		var protectedFacts = await ProtectionRecovery.ScalarAsync<string>(connection.ConnectionString, () => new("SELECT \"FactsJson\" FROM \"HR_PayslipDocuments\""));
 		var recoveredFacts = Encoding.UTF8.GetString(protection.Decrypt(Tenant, "Payslip.Facts", Convert.FromBase64String(protectedFacts)));
 		using var originalFacts = System.Text.Json.JsonDocument.Parse(Facts);
 		using var migratedFacts = System.Text.Json.JsonDocument.Parse(recoveredFacts);
 		System.Text.Json.JsonElement.DeepEquals(originalFacts.RootElement, migratedFacts.RootElement).ShouldBeTrue();
-	}
-
-	private static async Task<T> ScalarAsync<T>(string connectionString, string sql)
-	{
-		await using var connection = new NpgsqlConnection(connectionString);
-		await connection.OpenAsync();
-		await using var command = new NpgsqlCommand(sql, connection);
-		return (T)(await command.ExecuteScalarAsync())!;
 	}
 
 	private const string OldSchema = """

@@ -18,6 +18,7 @@ public class PayslipDocumentController(IPayslipDocumentAppService documents) : A
 	[HttpGet("issued")]
 	public Task<PagedResultDto<IssuedPayslipListItem>> GetIssuedAsync([FromQuery] IssuedPayslipListInput input) =>
 		documents.GetIssuedAsync(input);
+	[Volo.Abp.Auditing.Audited]
 	[HttpGet("{id}/pdf")]
 	public async Task<IActionResult> GetPdfAsync(Guid id) => File(await documents.GetPdfAsync(id), "application/pdf", $"Payslip_{id:N}.pdf");
 	[HttpPost("payment"), Authorize(Payslips.View), Authorize(Payslips.Add)]

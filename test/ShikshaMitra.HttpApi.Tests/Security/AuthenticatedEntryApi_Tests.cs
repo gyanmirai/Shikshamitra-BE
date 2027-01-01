@@ -94,6 +94,31 @@ public class AuthenticatedEntryApi_Tests(AuthenticatedEntryFactory factory)
 	}
 
 	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public async Task Host_session_checks_the_account_before_returning_context(bool active)
+	{
+		var id = Guid.NewGuid();
+		using (var scope = Factory.Services.CreateScope())
+		using (scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(null))
+		using (var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true))
+		{
+			var db = await scope.ServiceProvider.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+			var name = $"host-{id:N}";
+			var user = new IdentityUser(id, name, name + "@example.invalid");
+			user.SetIsActive(active);
+			db.Add(user);
+			await unit.CompleteAsync();
+		}
+
+		using var client = Factory.CreateClient();
+		client.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, "host");
+		client.DefaultRequestHeaders.Add(TestAuthHandler.TestUserIdHeader, id.ToString());
+		using var response = await client.GetAsync("/api/host/session-context");
+		Assert.Equal(active ? System.Net.HttpStatusCode.OK : System.Net.HttpStatusCode.Unauthorized, response.StatusCode);
+	}
+
+	[Theory]
 	[InlineData("session")]
 	[InlineData("picker")]
 	[InlineData("years")]

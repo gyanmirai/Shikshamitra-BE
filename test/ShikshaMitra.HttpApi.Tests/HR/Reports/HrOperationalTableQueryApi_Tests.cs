@@ -7,6 +7,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -62,6 +63,50 @@ public class HrOperationalTableQueryApi_Tests(HrOperationalTableApiTestFactory f
 		Table = table, Query = JsonSerializer.SerializeToElement(new { monthYear = "10-2026" }), Size = 5,
 		Criteria = new() { Sorts = [new() { Column = column, Direction = "desc" }] }
 	};
+	[Fact, TestTier(TestTraits.Tiers.Critical)]
+	public async Task Worker_Denies_Export_When_Grant_Is_Removed_After_Queueing()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var request = new HrTableExportRequest
+		{
+			Table = "employee-table",
+			Query = JsonSerializer.SerializeToElement(new { }),
+			Columns = [new() { Id = "fullName", Label = "Staff" }]
+		};
+		const string exports = "/api/hr/table-exports";
+		using var response = await Client.PostAsJsonAsync(exports, request, JsonOptions);
+		response.EnsureSuccessStatusCode();
+		var job = (await response.Content.ReadFromJsonAsync<HrTableExportStatus>(JsonOptions))!;
+		using var scope = Factory.Services.CreateScope();
+		var school = Guid.Parse(TestAuthHandler.TestTenantId);
+		using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(school);
+		var runs = scope.ServiceProvider.GetRequiredService<IRepository<HrReportRun, Guid>>();
+		var units = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>();
+		Guid attempt;
+		using (var unit = units.Begin(requiresNew: true))
+		{
+			attempt = (await runs.GetAsync(job.Id)).AttemptId;
+			await unit.CompleteAsync();
+		}
+		var accessor = scope.ServiceProvider.GetRequiredService<IHttpContextAccessor>();
+		var before = accessor.HttpContext;
+		try
+		{
+			accessor.HttpContext = new DefaultHttpContext();
+			accessor.HttpContext.Request.Headers[AlwaysGrantPermissionChecker.TestPermissionsHeader] =
+				ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View;
+			await scope.ServiceProvider.GetRequiredService<HrTableExportJob>().ExecuteAsync(
+				new() { RunId = job.Id, AttemptId = attempt, TenantId = school });
+		}
+		finally { accessor.HttpContext = before; }
+		using var check = units.Begin(requiresNew: true);
+		var result = await runs.GetAsync(job.Id);
+		result.Status.ShouldBe("Failed");
+		result.ExcelReady.ShouldBeFalse();
+		result.PdfReady.ShouldBeFalse();
+		await check.CompleteAsync();
+	}
+
 	[Fact, TestTier(TestTraits.Tiers.Critical)]
 	public async Task Typed_Filters_Count_And_Sort_Should_Precede_Response_Pagination_Across_Source_Pages()
 	{
@@ -127,7 +172,18 @@ public class HrOperationalTableQueryApi_Tests(HrOperationalTableApiTestFactory f
 		var state = (await Client.GetFromJsonAsync<HrTableExportStatus>($"/api/hr/table-exports/{export.Id}", JsonOptions))!;
 		state.Status.ShouldBe("Completed", state.Error);
 		state.RowCount.ShouldBe(count);
-		return new XLWorkbook(new MemoryStream(await Client.GetByteArrayAsync($"/api/hr/table-exports/{export.Id}/download")));
+		using var response = await Client.GetAsync($"/api/hr/table-exports/{export.Id}/download");
+		response.EnsureSuccessStatusCode();
+		(response.Headers.CacheControl?.NoStore).ShouldBe(true);
+		using var auditScope = Factory.Services.CreateScope();
+		using var tenant = auditScope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
+		using var auditUnit = auditScope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+		var events = auditScope.ServiceProvider.GetRequiredService<IRepository<ShikshaMitra.HR.Audit.HrAuditEvent, Guid>>();
+		var released = (await events.GetListAsync(x => x.EntityId == export.Id && x.Action == "report_file_released")).Single();
+		released.ActorUserId.ShouldNotBeNull();
+		JsonDocument.Parse(released.ContextJson!).RootElement.GetProperty("rowCount").GetInt32().ShouldBe(count);
+		await auditUnit.CompleteAsync();
+		return new XLWorkbook(new MemoryStream(await response.Content.ReadAsByteArrayAsync()));
 	}
 	[Fact, TestTier(TestTraits.Tiers.Critical)]
 	public async Task Onboarding_matches_full_export_order_across_pages_and_school_local_minute_boundaries()

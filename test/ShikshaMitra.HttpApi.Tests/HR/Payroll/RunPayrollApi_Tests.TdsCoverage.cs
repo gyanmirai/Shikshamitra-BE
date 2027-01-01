@@ -93,9 +93,10 @@ public partial class RunPayrollApi_Tests
 		(await IssuesAsync(employee, month)).ShouldNotContain(IssueCodes.TdsRulesUnavailable);
 		await ReviewAsync(employee, month);
 		var request = await CreateFundedLockAsync(employee, month);
-		using var issued = await Client.PostAsJsonAsync(BaseUrl, request, JsonOptions);
+		using var finalizer = CreateClientAs(FinalizerId);
+		using var issued = await finalizer.PostAsJsonAsync(BaseUrl, request, JsonOptions);
 		issued.StatusCode.ShouldBe(HttpStatusCode.OK, await issued.Content.ReadAsStringAsync());
-		using var replay = await Client.PostAsJsonAsync(BaseUrl, request, JsonOptions);
+		using var replay = await finalizer.PostAsJsonAsync(BaseUrl, request, JsonOptions);
 		replay.StatusCode.ShouldBe(HttpStatusCode.OK, await replay.Content.ReadAsStringAsync());
 		(await CountDecisionAuditsAsync(employee)).ShouldBe(0);
 	}

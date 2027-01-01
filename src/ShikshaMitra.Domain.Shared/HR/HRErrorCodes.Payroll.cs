@@ -47,6 +47,7 @@ public static partial class HRErrorCodes
 	public const string PayrollEmployeeIdRequired = "HR:Payroll:030009";
 	public const string SalarySlipFetchFailed = "HR:Payroll:030010";
 	public const string PayrollPreviewFailed = "HR:Payroll:030011";
+	public const string PayrollIndependentFinalizerRequired = "HR:Payroll:030065";
 	public const string PayrollReviewRequiredBeforeLock = "HR:Payroll:030013";
 	public const string PayrollReviewAttendanceRequired = "HR:Payroll:ReviewAttendanceRequired";
 	public const string PayrollReviewEmployeeIdsRequired = "HR:Payroll:030014";

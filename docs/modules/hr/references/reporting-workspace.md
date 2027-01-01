@@ -184,7 +184,7 @@ Deep pages can still require many sort keys.
 Source aggregation can still use the full population.
 PDF uses captured school identity, reporting context, repeating headers, page numbers, and readable column sections.
 PDF supports up to 10,000 output rows and 200,000 cells and fails explicitly above either limit.
-The retention worker removes result rows and files after seven days.
+The retention worker removes result rows and files after seven days unless the school is on a [report preservation hold](../../../../scripts/deployment/report-preservation.md). A hold does not restore expired access.
 It also deletes expired export job files, clears their file references and preserves completion history.
 Expired history remains identifiable and can lead to a fresh generation.
 
@@ -217,4 +217,4 @@ Complete authenticated Playwright checks, final Codex in-app browser smoke testi
 
 Captured results and designer previews use the same [complete table export infrastructure](./hr-table-exports.md).
 The shared table menu owns Excel and PDF actions.
-The legacy separate Export grant is not required; owning data permissions, creator ownership and current scope remain mandatory.
+Designer export, file preparation and download require `HR.Reports.Export` alongside owning data permissions, creator ownership and current scope. Reading a report does not grant file access.

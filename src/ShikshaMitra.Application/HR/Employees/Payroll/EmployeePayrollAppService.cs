@@ -34,6 +34,23 @@ public partial class EmployeePayrollAppService(
 	PayrollSnapshotReviewInvalidator payrollSnapshotReviewInvalidator, ShikshaMitra.HR.Payroll.Statutory.EmployeeStatutoryProfileAppService statutoryProfiles)
 	: ApplicationService, IEmployeePayrollAppService
 {
+	[UnitOfWork(true)]
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_PayrollStructure.Add)]
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.Edit)]
+	public async Task ResolveBankChangeAsync(Guid employeeId, Guid requestId, bool approve)
+	{
+		await employeeAuthorizationService.CheckEmployeeScopeAccessAsync(employeeId);
+		await employeeAuthorizationService.CheckEmployeeModifyAccessAsync(employeeId);
+		await payrollSelfActionGuard.EnsureIndependentAsync(employeeId);
+		await bankAudit.LockAsync();
+		var details = await payrollDetailsRepository.GetByEmployeeIdAsync(employeeId)
+			?? throw new BusinessException("HR:Payroll:BankReviewChanged");
+		await bankAudit.ResolveAsync(details, requestId, approve);
+		await payrollDetailsRepository.UpdateAsync(details);
+		await employeeCacheManager.InvalidateEmployeeAsync(employeeId);
+		if (approve) await payrollSnapshotReviewInvalidator.InvalidateUnlockedForEmployeesAsync(new[] { employeeId });
+	}
+
 	[UnitOfWork]
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_PayrollStructure.Add)]
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.Edit)]
@@ -46,6 +63,7 @@ public partial class EmployeePayrollAppService(
 			throw new Volo.Abp.Validation.AbpValidationException("Invalid payroll profile details.",
 				validation.Errors.Select(x => new System.ComponentModel.DataAnnotations.ValidationResult(x.ErrorMessage, new[] { x.PropertyName })).ToList());
 
+		await bankAudit.LockAsync();
 		var details = await payrollDetailsRepository.GetByEmployeeIdAsync(employeeId);
 		var before = new EmployeeBankAudit.Before(details);
 		var isNew = details == null;
@@ -117,6 +135,7 @@ public partial class EmployeePayrollAppService(
 		await payrollSelfActionGuard.EnsureIndependentAsync(employeeId);
 		await employeeRepository.GetAsync(employeeId);
 
+		await bankAudit.LockAsync();
 		var payrollDetails = await payrollDetailsRepository.GetByEmployeeIdAsync(employeeId);
 		var identifiers = (await statutoryProfiles.GetProjectionAsync(employeeId)).Profile;
 		if (ShikshaMitra.HR.Payroll.Statutory.EmployeeStatutoryProfileVersion.NormalizeNumber(input.PayrollDetails.EpfNumber) != identifiers.PfNumber ||

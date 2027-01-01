@@ -60,7 +60,7 @@ public class TransportReportWorkspaceAppService(IRepository<StudentRecordReportJ
 		}
 		else if (job.ReportType != type || StudentRecordPayloadService.Canonical(job.RequestJson) != json)
 			throw TransportReportCriteria.Invalid("clientKey");
-		var result = await MapAsync(job);
+		var result = await MapAsync(job, canExport: true);
 		await transaction.CompleteAsync();
 		return result;
 	}
@@ -95,12 +95,15 @@ public class TransportReportWorkspaceAppService(IRepository<StudentRecordReportJ
 			.Skip(Math.Max(0, input.SkipCount)).Take(Math.Clamp(input.MaxResultCount, 1, 100)));
 		var result = new List<TransportReportJobDto>();
 		var hashes = new Dictionary<string, string?>();
-		foreach (var job in page) result.Add(await MapAsync(job, hashes));
+		var canExport = await authority.CanGenerateAsync();
+		foreach (var job in page) result.Add(await MapAsync(job, canExport, hashes));
 		return new(count, result);
 	}
 
+	[Authorize(T.Reports.Add)]
 	public async Task<FileDownloadResult> DownloadAsync(Guid id)
 	{
+		if (!await authority.CanGenerateAsync()) throw new AbpAuthorizationException();
 		var job = await jobs.GetAsync(row => row.Id == id && row.TenantId == CurrentTenant.Id &&
 			row.RequestedBy == CurrentUser.Id && row.ReportType.StartsWith(Prefix));
 		if (job.Status != "Completed" || job.BlobName == null || job.ExpiresAt <= DateTimeOffset.UtcNow)
@@ -111,16 +114,18 @@ public class TransportReportWorkspaceAppService(IRepository<StudentRecordReportJ
 		var manifest = JsonSerializer.Deserialize<TransportReportSubjects>(scopeBytes) ?? throw new AbpAuthorizationException();
 		await data.EnsureSubjectsAsync(request, manifest);
 		var content = await blobs.GetAllBytesOrNullAsync(job.BlobName) ?? throw TransportReportCriteria.Invalid("download");
+		if (job.ExpiresAt <= DateTimeOffset.UtcNow) throw TransportReportCriteria.Invalid("download");
+		await LazyServiceProvider.LazyGetRequiredService<StudentReportExportAudit>().ReleasedAsync(job, request.Format == "pdf");
 		return new(content, request.Format == "pdf" ? "application/pdf" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 			FileName(job, request));
 	}
 
-	private async Task<TransportReportJobDto> MapAsync(StudentRecordReportJob job, Dictionary<string, string?>? hashes = null)
+	private async Task<TransportReportJobDto> MapAsync(StudentRecordReportJob job, bool canExport, Dictionary<string, string?>? hashes = null)
 	{
 		var request = Read(job);
 		var expired = job.ExpiresAt <= DateTimeOffset.UtcNow;
 		var canDownload = false;
-		if (!expired && job.Status == "Completed" && job.BlobName != null)
+		if (canExport && !expired && job.Status == "Completed" && job.BlobName != null)
 		{
 			if (hashes == null || !hashes.TryGetValue(request.ReportType, out var hash))
 			{

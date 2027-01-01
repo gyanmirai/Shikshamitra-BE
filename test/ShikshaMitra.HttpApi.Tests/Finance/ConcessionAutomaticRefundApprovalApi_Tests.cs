@@ -123,13 +123,13 @@ public class ConcessionAutomaticRefundApprovalApi_Tests : ConcessionRequestApiTe
 		refunds.TotalCount.ShouldBe(automatic ? 1 : 0);
 		if (automatic)
 		{
-			result.RefundRequests.Single().Status.ShouldBe(nameof(FeeRefundStatus.Approved));
-			replayResult.RefundRequests.Single().Status.ShouldBe(nameof(FeeRefundStatus.Approved));
-			detail.RefundRequests.Single().Status.ShouldBe(nameof(FeeRefundStatus.Approved));
+			result.RefundRequests.Single().Status.ShouldBe(nameof(FeeRefundStatus.Submitted));
+			replayResult.RefundRequests.Single().Status.ShouldBe(nameof(FeeRefundStatus.Submitted));
+			detail.RefundRequests.Single().Status.ShouldBe(nameof(FeeRefundStatus.Submitted));
 			var refund = refunds.Items.Single();
 			refund.ConcessionRequestId.ShouldBe(draft.ConcessionRequestId);
 			refund.CalculatedAmount.ShouldBe(1538m);
-			refund.ApprovedAmount.ShouldBe(1538m);
+			refund.ApprovedAmount.ShouldBe(0m);
 			refund.ProcessedAmount.ShouldBe(0m);
 			refund.RefundMethod.ShouldBe(method);
 			result.RefundRequests.Single().Method.ShouldBe(method);
@@ -143,20 +143,26 @@ public class ConcessionAutomaticRefundApprovalApi_Tests : ConcessionRequestApiTe
 			using var uow = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
 			var stored = await services.GetRequiredService<IFeeRefundRepository>()
 				.FindWithLinesAsync(result.RefundRequests.Single().RefundRequestId);
-			var checkerId = Guid.Parse(checker.DefaultRequestHeaders.GetValues("X-Test-UserId").Single());
-			stored!.ReviewedByUserId.ShouldBe(checkerId);
-			stored.Reservations.Where(x => x.Status == FeeRefundReservationStatus.Active).Sum(x => x.Amount)
-				.ShouldBe(1538m);
+			stored!.ReviewedByUserId.ShouldBeNull();
+			stored.Reservations.ShouldBeEmpty();
 			var audit = await services.GetRequiredService<IRepository<FinanceAuditEvent, Guid>>().GetListAsync(
-				x => x.EntityId == stored.Id && x.EntityType == FinanceAuditEntityTypes.FeeRefund &&
-					x.Action == FinanceAuditActions.Approve);
-			audit.Single().ActorUserId.ShouldBe(checkerId);
+				x => x.EntityId == stored.Id && x.EntityType == FinanceAuditEntityTypes.FeeRefund);
+			audit.ShouldNotContain(x => x.Action == FinanceAuditActions.Approve);
+			audit.Single(x => x.Action == FinanceAuditActions.Submit).ActorUserId.ShouldBe(reviewerId);
 			await uow.CompleteAsync();
 		}
 
 		if (automatic)
 		{
 			var refund = result.RefundRequests.Single();
+			using var independent = await CreateRefundApproverAsync();
+			var decisionUrl = $"/api/fee-refunds/{refund.RefundRequestId}/approve";
+			var decision = new FeeRefundActionDto { Notes = "Checked linked receipt" };
+			using var self = await checker.PostAsJsonAsync(decisionUrl, decision, JsonOptions);
+			(await self.Content.ReadAsStringAsync()).ShouldContain(FeeRefundErrorCodes.MakerCheckerViolation);
+			using var approved = await independent.PostAsJsonAsync(decisionUrl, decision, JsonOptions);
+			await EnsureHttpSuccessAsync(approved);
+			(await approved.Content.ReadFromJsonAsync<FeeRefundRequestDto>(JsonOptions))!.Status.ShouldBe(FeeRefundStatus.Approved);
 			var payout = new RecordRefundPayoutDto
 			{
 				IdempotencyKey = Guid.NewGuid().ToString("N"), Method = "Cash",
@@ -181,7 +187,7 @@ public class ConcessionAutomaticRefundApprovalApi_Tests : ConcessionRequestApiTe
 	[InlineData(false, false)]
 	[InlineData(true, true)]
 	[InlineData(false, true)]
-	public async Task Administrator_submission_creates_paid_refund_only_when_enabled_and_replays_once(bool automatic, bool createAndSubmit)
+	public async Task Administrator_submission_creates_pending_refund_only_when_enabled_and_replays_once(bool automatic, bool createAndSubmit)
 	{
 		using var administrator = await CreatePersistedCheckerClientAsync();
 		var administratorId = Guid.Parse(administrator.DefaultRequestHeaders.GetValues("X-Test-UserId").Single());
@@ -228,10 +234,10 @@ public class ConcessionAutomaticRefundApprovalApi_Tests : ConcessionRequestApiTe
 		refunds.TotalCount.ShouldBe(automatic ? 1 : 0);
 		if (automatic)
 		{
-			detail.RefundRequests.Single().Status.ShouldBe(nameof(FeeRefundStatus.Approved));
+			detail.RefundRequests.Single().Status.ShouldBe(nameof(FeeRefundStatus.Submitted));
 			var refund = refunds.Items.Single();
-			refund.Status.ShouldBe(FeeRefundStatus.Approved);
-			refund.ApprovedAmount.ShouldBe(1538m);
+			refund.Status.ShouldBe(FeeRefundStatus.Submitted);
+			refund.ApprovedAmount.ShouldBe(0m);
 			refund.ProcessedAmount.ShouldBe(0m);
 			refund.Settlements.ShouldBeEmpty();
 		}
@@ -279,7 +285,7 @@ public class ConcessionAutomaticRefundApprovalApi_Tests : ConcessionRequestApiTe
 		var context = (await administrator.GetFromJsonAsync<ConcessionApprovalContextDto>(
 			$"{BaseUrl}/{draft.ConcessionRequestId}/approval-context", JsonOptions))!;
 		var impact = await PreviewDecisionAsync(administrator, draft.ConcessionRequestId, context);
-		impact.CanCompleteCashRefund.ShouldBeTrue();
+		impact.CanCompleteCashRefund.ShouldBeFalse();
 		var category = await FeeRefundTestHelper.SeedRefundExpenseCategoryAsync(Factory.Services);
 		var firstSource = await SeedCashAsync(draft.StudentId, administratorId, 900m);
 		var command = new ApproveConcessionRequestDto
@@ -298,24 +304,39 @@ public class ConcessionAutomaticRefundApprovalApi_Tests : ConcessionRequestApiTe
 		var before = await administrator.GetFromJsonAsync<CashPage>(cashUrl, JsonOptions);
 		var blocked = await administrator.PostAsJsonAsync(approveUrl, command, JsonOptions);
 		blocked.IsSuccessStatusCode.ShouldBeFalse();
-		(await blocked.Content.ReadAsStringAsync()).ShouldContain("Finance:CashManagement:InsufficientCash");
+		command.RefundPayment.CashHandoverConfirmed = false;
+		command.RefundPayment.ExpenseCategoryId = null;
 		var unchanged = (await administrator.GetFromJsonAsync<ApiDataResponseDto<ConcessionRequestDetailDto>>(
 			$"{BaseUrl}/{draft.ConcessionRequestId}", JsonOptions))!.Data!;
 		unchanged.Status.ShouldBe(ConcessionRequestStatus.Draft);
 		unchanged.RefundRequests.ShouldBeEmpty();
 		(await administrator.GetFromJsonAsync<CashPage>(cashUrl, JsonOptions))!.AvailableCash.ShouldBe(before!.AvailableCash);
 
-		var secondSource = await SeedCashAsync(draft.StudentId, administratorId, 700m);
-		before = await administrator.GetFromJsonAsync<CashPage>(cashUrl, JsonOptions);
 		var approval = await administrator.PostAsJsonAsync(approveUrl, command, JsonOptions);
 		await EnsureHttpSuccessAsync(approval);
 		var refund = (await approval.Content.ReadFromJsonAsync<ConcessionApprovalResponseDto>(JsonOptions))!.RefundRequests.Single();
-		refund.Status.ShouldBe(nameof(FeeRefundStatus.Processed));
+		refund.Status.ShouldBe(nameof(FeeRefundStatus.Submitted));
 		refund.Method.ShouldBe("Cash");
 		var replay = await administrator.PostAsJsonAsync(approveUrl, command, JsonOptions);
 		await EnsureHttpSuccessAsync(replay);
 		(await replay.Content.ReadFromJsonAsync<ConcessionApprovalResponseDto>(JsonOptions))!
 			.RefundRequests.Single().RefundRequestId.ShouldBe(refund.RefundRequestId);
+		using var independent = await CreateRefundApproverAsync();
+		var payUrl = $"/api/fee-refunds/{refund.RefundRequestId}/approve";
+		var decision = new FeeRefundActionDto { ExpenseCategoryId = category, Notes = "Verified cash recipient" };
+		using var self = await administrator.PostAsJsonAsync(payUrl, decision, JsonOptions);
+		(await self.Content.ReadAsStringAsync()).ShouldContain(FeeRefundErrorCodes.MakerCheckerViolation);
+		using var shortfall = await independent.PostAsJsonAsync(payUrl, decision, JsonOptions);
+		(await shortfall.Content.ReadAsStringAsync()).ShouldContain("Finance:CashManagement:InsufficientCash");
+		(await administrator.GetFromJsonAsync<CashPage>(cashUrl, JsonOptions))!.AvailableCash.ShouldBe(before!.AvailableCash);
+		var secondSource = await SeedCashAsync(draft.StudentId, administratorId, 700m);
+		before = await administrator.GetFromJsonAsync<CashPage>(cashUrl, JsonOptions);
+		for (var attempt = 0; attempt < 2; attempt++)
+		{
+			using var paid = await independent.PostAsJsonAsync(payUrl, decision, JsonOptions);
+			await EnsureHttpSuccessAsync(paid);
+			(await paid.Content.ReadFromJsonAsync<FeeRefundRequestDto>(JsonOptions))!.Status.ShouldBe(FeeRefundStatus.Processed);
+		}
 		(await administrator.GetFromJsonAsync<CashPage>(cashUrl, JsonOptions))!.AvailableCash
 			.ShouldBe(before!.AvailableCash - 1538m);
 		var expenses = await administrator.GetFromJsonAsync<CashExpensePage>(
@@ -326,6 +347,14 @@ public class ConcessionAutomaticRefundApprovalApi_Tests : ConcessionRequestApiTe
 			return references is not null && references.Contains(firstSource) && references.Contains(secondSource);
 		}).ShouldHaveSingleItem();
 		expense.Amount.ShouldBe(1538m);
+	}
+
+	private async Task<System.Net.Http.HttpClient> CreateRefundApproverAsync()
+	{
+		var client = await CreatePersistedCheckerClientAsync();
+		var id = Guid.Parse(client.DefaultRequestHeaders.GetValues("X-Test-UserId").Single());
+		await FeeRefundTestHelper.SetAdministratorAsync(Factory.Services, id, true);
+		return client;
 	}
 
 	private async Task<string> SeedCashAsync(Guid studentId, Guid actorId, decimal amount)

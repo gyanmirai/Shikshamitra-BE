@@ -54,10 +54,24 @@ public partial class RunPayrollApi_Tests
     [PayrollWorkflowPostgresFact]
     public async Task Payroll_finance_posts_net_salary_once_and_rejects_insufficient_bank_balance()
     {
-        var (employeeId, preview) = await PrepareReviewAsync("FinanceFunding");
-        var netPay = preview.Items.Single(x => x.EmployeeId == employeeId).NetPay;
+        using var finalizer = CreateClientAs(FinalizerId);
+        var period = new DateOnly(DateTime.Now.Year - 1, 12, 1);
+        var month = period.ToString("yyyy-MM", System.Globalization.CultureInfo.InvariantCulture);
+        var (employeeId, preview) = await PrepareReviewAsync("FinanceFunding", period);
+        if (preview.Items.Single(x => x.EmployeeId == employeeId).IssueCodes.Contains(IssueCodes.TdsRulesUnavailable))
+        {
+            using var decision = await Client.PostAsJsonAsync($"{BaseUrl}/tds-decisions", new
+            {
+                Month = month, EmployeeId = employeeId, Reason = "Reviewed synthetic wages for the funding test"
+            }, JsonOptions);
+            decision.IsSuccessStatusCode.ShouldBeTrue(await decision.Content.ReadAsStringAsync());
+            preview = await GetPayrollPreviewAsync(month, forceRefresh: true);
+        }
+        var row = preview.Items.Single(x => x.EmployeeId == employeeId);
+        row.IssueCodes.Intersect(PayrollLockPreconditionGuard.BlockingIssueCodes).ShouldBeEmpty();
+        var netPay = row.NetPay;
         netPay.ShouldBeGreaterThan(0m);
-        var year = Factory.SeededAcademicYearId;
+        var year = await PayrollTestHelper.ResolvePayrollYearAsync(Factory, period.ToDateTime(TimeOnly.MinValue));
 
         var insufficient = await PayrollTestHelper.CreatePayrollBankAsync(Client, year, 0m);
         var funded = await PayrollTestHelper.CreatePayrollBankAsync(Client, year, netPay + 100m);
@@ -70,24 +84,31 @@ public partial class RunPayrollApi_Tests
         await SetReviewAndReplayAsync(preview, employeeId, reviewed: true);
         var request = new RunPayrollRequest
         {
-            OperationId = Guid.NewGuid(), Month = PayrollMonth, PreviewRunId = preview.PreviewRunId!.Value,
+            OperationId = Guid.NewGuid(), Month = month, PreviewRunId = preview.PreviewRunId!.Value,
             EmployeeIds = [employeeId]
         };
-        using var missing = await Client.PostAsJsonAsync(BaseUrl, request, JsonOptions);
+        request.BankAccountId = funded;
+        using var self = await Client.PostAsJsonAsync(BaseUrl, request, JsonOptions);
+        self.IsSuccessStatusCode.ShouldBeFalse();
+        (await self.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.PayrollIndependentFinalizerRequired);
+        (await Client.GetAsync($"{BaseUrl}/locks/{request.OperationId}")).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        request.BankAccountId = default;
+        using var missing = await finalizer.PostAsJsonAsync(BaseUrl, request, JsonOptions);
         missing.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
         (await missing.Content.ReadAsStringAsync()).ShouldContain("Finance:Routing:BankRequired");
 
         request.BankAccountId = insufficient;
-        using var refused = await Client.PostAsJsonAsync(BaseUrl, request, JsonOptions);
+        using var refused = await finalizer.PostAsJsonAsync(BaseUrl, request, JsonOptions);
         refused.IsSuccessStatusCode.ShouldBeFalse(await refused.Content.ReadAsStringAsync());
-        (await refused.Content.ReadAsStringAsync()).ShouldContain("Finance:PayrollInsufficientBalance");
+        var refusal = await refused.Content.ReadAsStringAsync();
+        refusal.ShouldContain("Finance:PayrollInsufficientBalance", customMessage: refusal);
         (await ReadPreviewItemAsync(preview, employeeId)).IsLocked.ShouldBeFalse();
 
         request.BankAccountId = funded;
         request.OperationId = Guid.NewGuid();
-        using var locked = await Client.PostAsJsonAsync(BaseUrl, request, JsonOptions);
+        using var locked = await finalizer.PostAsJsonAsync(BaseUrl, request, JsonOptions);
         locked.StatusCode.ShouldBe(HttpStatusCode.OK, await locked.Content.ReadAsStringAsync());
-        using var replay = await Client.PostAsJsonAsync(BaseUrl, request, JsonOptions);
+        using var replay = await finalizer.PostAsJsonAsync(BaseUrl, request, JsonOptions);
         replay.StatusCode.ShouldBe(HttpStatusCode.OK, await replay.Content.ReadAsStringAsync());
 
         var after = await Client.GetFromJsonAsync<PayrollFundingOption[]>(optionsUrl, JsonOptions);

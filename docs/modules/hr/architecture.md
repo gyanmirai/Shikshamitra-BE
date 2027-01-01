@@ -3,7 +3,7 @@ module: hr
 domain: architecture
 content_type: Reference
 status: canonical
-updated_on: 2026-12-31
+updated_on: 2027-01-01
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -69,6 +69,10 @@ The summary runs in a read-only unit of work with the same school and soft-delet
 Each request checks current access and resolves the authorized roster before computing totals or paging.
 After the summary model is selected, expanding a single employee reuses its read-only mappings for attendance, approved leave and dated shifts.
 The expansion still resolves the full user scope and reads the current school time zone.
+For an employee with a verified shared holiday calendar, the [detail policy reader](../../../src/ShikshaMitra.EntityFrameworkCore/HR/AttendanceAndLeaves/EfCoreAttendanceRegisterPolicyReader.cs) checks for one covering year and one active default attendance policy with an active calendar in that year.
+If every active assignment through payroll month end uses that same policy ID, the register reads its weekly schedule and timing rules directly.
+Any other assignment or ambiguous result keeps the dated employee and group resolution.
+No policy or employee result is reused across requests.
 Whole-roster detail, detail before model selection, ungrouped requests and calls inside a transaction retain the regular context.
 The [register reader](../../../src/ShikshaMitra.Application/HR/AttendanceAndLeaves/AttendanceRegister/AttendanceRegisterReader.Grouped.cs) resolves the timing service only for detailed rows.
 Shared summaries avoid constructing the dated capture resolver unless an incomplete present mark needs an individual decision.

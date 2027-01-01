@@ -52,7 +52,7 @@ public class AcademicSetupsConfiguration
 			.IsUnique(); // Ensuring uniqueness
 	}
 
-	public void Configure(EntityTypeBuilder<EducationBoard> builder)
+	internal static void ConfigureBoardColumns(EntityTypeBuilder<EducationBoard> builder)
 	{
 		builder.ToTable(
 			ShikshaMitraConsts.AcademicDbTablePrefix + "EducationBoards",
@@ -62,8 +62,11 @@ public class AcademicSetupsConfiguration
 
 		builder.Property(x => x.StartDate).IsRequired();
 		builder.Property(x => x.EndDate).IsRequired();
+	}
 
-		// Make the Name property required with a max length
+	public void Configure(EntityTypeBuilder<EducationBoard> builder)
+	{
+		ConfigureBoardColumns(builder);
 		builder.Navigation(x => x.EducationMediums).AutoInclude();
 
 		// Define many-to-one relationship:
@@ -75,7 +78,7 @@ public class AcademicSetupsConfiguration
 	}
 
 	// Configure the EducationMedium entity
-	public void Configure(EntityTypeBuilder<EducationMedium> builder)
+	internal static void ConfigureMediumColumns(EntityTypeBuilder<EducationMedium> builder)
 	{
 		builder.ToTable(
 			ShikshaMitraConsts.AcademicDbTablePrefix + "EducationMediums",
@@ -88,7 +91,11 @@ public class AcademicSetupsConfiguration
 			.Property(x => x.Name)
 			.IsRequired()
 			.HasMaxLength(EducationMediumConsts.MaxNameLength);
+	}
 
+	public void Configure(EntityTypeBuilder<EducationMedium> builder)
+	{
+		ConfigureMediumColumns(builder);
 		builder.Navigation(x => x.EducationMediumStages).AutoInclude();
 
 		// add navigation property to get Education Board details when fetching EducationMedium
@@ -130,7 +137,7 @@ public class AcademicSetupsConfiguration
 	}
 
 	// Configure the Standard entity
-	public void Configure(EntityTypeBuilder<Standard> builder)
+	internal static void ConfigureStandardColumns(EntityTypeBuilder<Standard> builder)
 	{
 		builder.ToTable(
 			ShikshaMitraConsts.AcademicDbTablePrefix + "Standards",
@@ -142,7 +149,11 @@ public class AcademicSetupsConfiguration
 		builder.Property(x => x.Name).IsRequired().HasMaxLength(StandardConsts.MaxNameLength);
 		builder.Property(x => x.SortOrder).HasDefaultValue(0);
 		builder.HasIndex(x => new { x.TenantId, x.EducationMediumStageId, x.SortOrder });
+	}
 
+	public void Configure(EntityTypeBuilder<Standard> builder)
+	{
+		ConfigureStandardColumns(builder);
 		// Define many-to-one relationship:
 		// Many Standards can belong to one EducationBoardStage
 		builder

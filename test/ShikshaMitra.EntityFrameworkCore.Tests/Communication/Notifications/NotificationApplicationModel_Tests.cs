@@ -17,12 +17,14 @@ public class NotificationApplicationModel_Tests
 			.UseNpgsql("Host=127.0.0.1;Database=notification_tests_model;Username=notification_tests").Options);
 		var entities = context.Model.GetEntityTypes()
 			.Where(x => x.ClrType.Namespace == typeof(NotificationIntent).Namespace).ToList();
-		entities.Count.ShouldBe(11);
+		entities.Count.ShouldBe(13);
+		entities.ShouldContain(x => x.ClrType == typeof(DirectMobilePushDelivery));
+		entities.ShouldContain(x => x.ClrType == typeof(WebPushSubscription));
 		entities.ShouldAllBe(x => !x.FindProperty("TenantId")!.IsNullable);
 		foreach (var entity in entities)
 		{
-			entity.GetQueryFilter().ShouldNotBeNull();
-			entity.GetQueryFilter()!.ToString().ShouldContain("TenantId");
+			var filter = Assert.Single(entity.GetDeclaredQueryFilters());
+			filter.Expression.ShouldNotBeNull().ToString().ShouldContain("TenantId");
 		}
 		var intent = context.Model.FindEntityType(typeof(NotificationIntent))!;
 		intent.GetForeignKeys().ShouldContain(x => x.PrincipalEntityType.ClrType == typeof(NotificationRule)

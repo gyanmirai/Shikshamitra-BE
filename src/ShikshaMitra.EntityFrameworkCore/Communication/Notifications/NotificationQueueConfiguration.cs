@@ -37,6 +37,15 @@ public sealed class NotificationDispatchConfiguration : IEntityTypeConfiguration
 {
 	public void Configure(EntityTypeBuilder<NotificationDispatch> builder)
 	{
+		ConfigureRecord(builder);
+		builder.HasOne<NotificationIntent>().WithMany().HasForeignKey(x => new { x.TenantId, x.IntentId })
+			.HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+		builder.HasOne<CommunicationTemplateRevision>().WithMany().HasForeignKey(x => new { x.TenantId, x.TemplateRevisionId })
+			.HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+	}
+
+	internal static void ConfigureRecord(EntityTypeBuilder<NotificationDispatch> builder)
+	{
 		NotificationMapping.Configure(builder, "NotificationDispatches");
 		builder.ToTable("NotificationDispatches", table => table.HasCheckConstraint("CK_NotificationDispatch_IoMarkers",
 			"((\"IoStartedAt\" IS NULL AND \"IoLeaseId\" IS NULL) OR (\"IoStartedAt\" IS NOT NULL AND \"IoLeaseId\" IS NOT NULL)) " +
@@ -53,10 +62,6 @@ public sealed class NotificationDispatchConfiguration : IEntityTypeConfiguration
 		builder.HasIndex(x => new { x.TenantId, x.DeduplicationKey }).IsUnique();
 		builder.HasIndex(x => new { x.Status, x.NextAttemptAt, x.TenantId });
 		builder.HasIndex(x => new { x.TenantId, x.Status, x.LeaseExpiresAt });
-		builder.HasOne<NotificationIntent>().WithMany().HasForeignKey(x => new { x.TenantId, x.IntentId })
-			.HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
-		builder.HasOne<CommunicationTemplateRevision>().WithMany().HasForeignKey(x => new { x.TenantId, x.TemplateRevisionId })
-			.HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
 	}
 }
 

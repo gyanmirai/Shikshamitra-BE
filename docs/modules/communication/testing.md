@@ -11,6 +11,14 @@ audience: humans-and-agents
 # Family communication verification
 
 Run `NotificationSelfApi_Tests` for the unread badge used on HR pages.
+Run `NotificationReadModel_Tests` for the compact mappings, tenant filters and write guard.
+Run `NotificationUnreadPostgres_Tests` against a dedicated disposable database using the Academic performance fixture.
+Check that ordinary dispatches, announcements, audit notices and staff and guardian Transport counts do not query the application model.
+Verify current placement and historical enrollment separately.
+When the student account still has a legacy association, deleting its explicit link must revoke access.
+Exercise a cold authenticated request immediately after listener readiness and again on a new host after model preparation.
+Measure the full HTTP response separately from sign-in and repeat requests.
+For slow counts, compare the five `SlowUnreadCount` intervals with MVC method time and database command time.
 Check an empty inbox, an inactive login, cancelled navigation and a mixture of visible and restricted messages.
 The owner check must run before the empty result, and item visibility must be evaluated for any positive count.
 For a nonempty inbox, verify one query identifies direct sources, dispatches, Finance sources and Transport recipient contexts together.

@@ -67,7 +67,8 @@ public partial class NotificationSelfApi_Tests(ShikshaMitraApiTestFactory factor
 	public async Task Unread_count_checks_the_transport_request_and_current_family_link(string account, string relationship)
 	{
 		var owner = await CreatePersonalUserAsync();
-		var student = await SeedLinkedStudentAsync(owner, account, relationship);
+		// A revoked explicit self link must also disable access through the older Student.UserId.
+		var student = await SeedLinkedStudentAsync(owner, account, relationship, linkLegacyIdentity: account == "student");
 		await ConfirmFamilyAccountsAsync(owner);
 		await SeedTransportNoticeAsync(owner, student, account);
 
@@ -109,7 +110,7 @@ public partial class NotificationSelfApi_Tests(ShikshaMitraApiTestFactory factor
 		(await client.GetFromJsonAsync<NotificationUnreadCountDto>($"{Route}/unread-count"))!.UnreadCount.ShouldBe(0);
 	}
 
-	private async Task SeedTransportNoticeAsync(Guid owner, Guid student, string account)
+	private async Task<Guid> SeedTransportNoticeAsync(Guid owner, Guid student, string account, bool grantYearScope = true)
 	{
 		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
 		using var scope = Factory.Services.CreateScope();
@@ -121,11 +122,13 @@ public partial class NotificationSelfApi_Tests(ShikshaMitraApiTestFactory factor
 			Factory.SeededMediumId, student, Guid.NewGuid(), Guid.NewGuid(), "Student", owner, new DateOnly(2026, 12, 31), "Moving");
 		var message = new TransportRequestMessage(Guid.NewGuid(), tenantId, request.AcademicYearId, student,
 			request.Id, Guid.NewGuid(), Guid.NewGuid(), "Staff", "Staff", "Please confirm");
-		db.AddRange(request, message, NotificationInboxItem.ForTransportRequestMessage(Guid.NewGuid(), tenantId, owner,
+		var noticeId = Guid.NewGuid();
+		db.AddRange(request, message, NotificationInboxItem.ForTransportRequestMessage(noticeId, tenantId, owner,
 			student, message.Id, account, "/transport"));
-		if (account == "staff")
+		if (account == "staff" && grantYearScope)
 			db.Add(new UserScopeAssignment(Guid.NewGuid(), tenantId, userId: owner, academicYearId: request.AcademicYearId));
 		await unit.CompleteAsync();
+		return noticeId;
 	}
 
 	[Theory]
@@ -379,9 +382,11 @@ public partial class NotificationSelfApi_Tests(ShikshaMitraApiTestFactory factor
 	public async Task Soft_deleted_login_is_rejected_on_the_next_request()
 	{
 		var id = await CreatePersonalUserAsync();
+		await SeedInboxAsync(id);
 		using var client = CreateClientAs(id);
 		using var before = await client.GetAsync($"{Route}/inbox");
 		before.EnsureSuccessStatusCode();
+		(await client.GetFromJsonAsync<NotificationUnreadCountDto>($"{Route}/unread-count"))!.UnreadCount.ShouldBe(1);
 
 		using (var scope = Factory.Services.CreateScope())
 		{
@@ -395,6 +400,8 @@ public partial class NotificationSelfApi_Tests(ShikshaMitraApiTestFactory factor
 
 		using var after = await client.GetAsync($"{Route}/inbox");
 		after.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+		using var count = await client.GetAsync($"{Route}/unread-count");
+		count.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
 	}
 
 	[Fact]

@@ -9,6 +9,12 @@ public sealed class NotificationTemplateRevisionConfiguration : IEntityTypeConfi
 {
 	public void Configure(EntityTypeBuilder<CommunicationTemplateRevision> builder)
 	{
+		ConfigureRecord(builder);
+		builder.HasOne<CommunicationTemplate>().WithMany().HasForeignKey(x => x.TemplateId).OnDelete(DeleteBehavior.Restrict);
+	}
+
+	internal static void ConfigureRecord(EntityTypeBuilder<CommunicationTemplateRevision> builder)
+	{
 		NotificationMapping.Configure(builder, "CommunicationTemplateRevisions");
 		builder.Property(x => x.EventKey).IsRequired().HasMaxLength(160);
 		builder.Property(x => x.RecipientKind).IsRequired().HasMaxLength(64);
@@ -18,7 +24,6 @@ public sealed class NotificationTemplateRevisionConfiguration : IEntityTypeConfi
 		builder.Property(x => x.ContentHash).IsRequired().HasMaxLength(128);
 		builder.HasIndex(x => new { x.TenantId, x.TemplateId, x.Revision }).IsUnique()
 			.HasDatabaseName("UX_NotificationRevision_Tenant_Template_Version");
-		builder.HasOne<CommunicationTemplate>().WithMany().HasForeignKey(x => x.TemplateId).OnDelete(DeleteBehavior.Restrict);
 	}
 }
 

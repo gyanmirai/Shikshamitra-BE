@@ -21,10 +21,18 @@ public sealed class NotificationPersonalStudentAccess(IRepository<StudentPortalA
 {
 	public async Task<IQueryable<Guid>> GetStudentIdsQueryAsync(NotificationSelfContext owner, string? accountType = null)
 	{
-		var pending = (await reviews.GetQueryableAsync()).Where(x => x.TenantId == owner.TenantId && !x.IsDeleted && x.Status == "Pending");
-		var off = await appAccess.GetOffRestrictionsAsync(owner.TenantId);
-		return from link in await links.GetQueryableAsync()
-			join student in await students.GetQueryableWithoutAutoIncludesAsync() on link.StudentId equals student.Id
+		return StudentIdsQuery(owner, accountType, await links.GetQueryableAsync(),
+			await students.GetQueryableWithoutAutoIncludesAsync(), await reviews.GetQueryableAsync(),
+			await appAccess.GetOffRestrictionsAsync(owner.TenantId));
+	}
+
+	internal static IQueryable<Guid> StudentIdsQuery(NotificationSelfContext owner, string? accountType,
+		IQueryable<StudentPortalAccountLink> accountLinks, IQueryable<Student> records,
+		IQueryable<StudentGuardianAccessReview> reviews, IQueryable<StudentAppAccessRestriction> off)
+	{
+		var pending = reviews.Where(x => x.TenantId == owner.TenantId && !x.IsDeleted && x.Status == "Pending");
+		return from link in accountLinks
+			join student in records on link.StudentId equals student.Id
 			where link.TenantId == owner.TenantId && !link.IsDeleted && link.UserId == owner.UserId &&
 				student.TenantId == owner.TenantId && !student.IsDeleted && student.Status == StudentLifeCycleStatusEnum.Enrolled &&
 				(accountType == null || link.AccountType == accountType) &&

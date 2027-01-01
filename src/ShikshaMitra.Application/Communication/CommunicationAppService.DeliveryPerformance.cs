@@ -1,10 +1,12 @@
 using System;
+using System.Data;
 using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.Communication;
 using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.Constants.Permissions;
 using Volo.Abp;
+using Volo.Abp.Uow;
 using Volo.Abp.Validation;
 
 namespace ShikshaMitra.Application.Communication;
@@ -26,68 +28,72 @@ public partial class CommunicationAppService
 		CommunicationDeliveryStatus.Skipped
 	];
 
-	public async Task<CommunicationDeliveryPerformanceDto> GetDeliveryPerformanceAsync(Guid academicYearId)
+	public async Task<CommunicationDeliveryPerformanceDto> GetDeliveryPerformanceAsync(Guid academicYearId,
+		DateOnly? fromDate = null, DateOnly? toDate = null)
 	{
 		await CheckPolicyAsync(ShikshaMitraSubmodulePermissions.Communication.Dashboard.View);
 		using var archivedParents = DataFilter.Disable<ISoftDelete>();
-		// The report covers the whole academic year population, including attempts without a recipient snapshot.
-		var attempts = (await GetGenericPayloadQueriesAsync(academicYearId, requireYearWideScope: true)).Attempts;
-
 		var zone = await LazyServiceProvider.LazyGetRequiredService<NotificationSchoolTimeZone>().GetAsync();
 		var now = DateTimeOffset.UtcNow;
 		var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, zone).DateTime);
-		var firstDay = today.AddDays(-6);
-		var boundaries = Enumerable.Range(0, 8)
+		var (firstDay, lastDay) = ResolveDashboardActivityRange(today, fromDate, toDate);
+		var totalDays = lastDay.DayNumber - firstDay.DayNumber + 1;
+		var boundaries = Enumerable.Range(0, totalDays + 1)
 			.Select(index => DeliveryDayBoundary(firstDay.AddDays(index), zone)).ToArray();
-		var start = boundaries[0];
-		var day1 = boundaries[1];
-		var day2 = boundaries[2];
-		var day3 = boundaries[3];
-		var day4 = boundaries[4];
-		var day5 = boundaries[5];
-		var day6 = boundaries[6];
-		var end = boundaries[7];
-
-		var rows = await AsyncExecuter.ToListAsync(attempts
-			.Where(attempt => attempt.CreationTime >= start && attempt.CreationTime < end)
-			.GroupBy(attempt => new
-			{
-				attempt.Channel,
-				attempt.Status,
-				Day = attempt.CreationTime < day1 ? 0
-					: attempt.CreationTime < day2 ? 1
-					: attempt.CreationTime < day3 ? 2
-					: attempt.CreationTime < day4 ? 3
-					: attempt.CreationTime < day5 ? 4
-					: attempt.CreationTime < day6 ? 5 : 6
-			})
-			.Select(group => new { group.Key.Channel, group.Key.Status, group.Key.Day, Count = group.Count() }));
+		// The default period still uses one grouped query. Multiple windows share a snapshot because
+		// delivery statuses can change during a read of a longer activity period.
+		using var snapshot = totalDays > 7 ? UnitOfWorkManager.Begin(new AbpUnitOfWorkOptions
+		{
+			IsTransactional = true,
+			IsolationLevel = IsolationLevel.Serializable
+		}, requiresNew: true) : null;
+		// The report covers the whole academic year population, including attempts without a recipient snapshot.
+		var attempts = (await GetGenericPayloadQueriesAsync(academicYearId, requireYearWideScope: true)).Attempts;
 
 		var result = new CommunicationDeliveryPerformanceDto
 		{
 			FromDate = firstDay,
-			ToDate = today,
+			ToDate = lastDay,
 			TimeZone = TimeZoneInfo.TryConvertWindowsIdToIanaId(zone.Id, out var ianaZone) ? ianaZone : zone.Id,
 			GeneratedAt = now,
-			Daily = Enumerable.Range(0, 7)
+			Daily = Enumerable.Range(0, totalDays)
 				.Select(index => new CommunicationDailyDeliveryDto { Date = firstDay.AddDays(index) }).ToList(),
 			Channels = Enum.GetValues<CommunicationChannelType>()
 				.Select(channel => new CommunicationChannelDeliveryDto { Channel = channel }).ToList()
 		};
 		var channels = result.Channels.ToDictionary(channel => channel.Channel);
-		foreach (var row in rows)
+		foreach (var (offset, start, day1, day2, day3, day4, day5, day6, end) in DashboardActivityWindows(boundaries))
 		{
-			var outcome = GetDeliveryOutcome(row.Status);
-			AddDeliveryCounts(result.Totals, outcome, row.Count);
-			AddDeliveryCounts(result.Daily[row.Day], outcome, row.Count);
-			if (!channels.TryGetValue(row.Channel, out var channel))
+			var rows = await AsyncExecuter.ToListAsync(attempts
+				.Where(attempt => attempt.CreationTime >= start && attempt.CreationTime < end)
+				.GroupBy(attempt => new
+				{
+					attempt.Channel,
+					attempt.Status,
+					Day = attempt.CreationTime < day1 ? 0
+						: attempt.CreationTime < day2 ? 1
+						: attempt.CreationTime < day3 ? 2
+						: attempt.CreationTime < day4 ? 3
+						: attempt.CreationTime < day5 ? 4
+						: attempt.CreationTime < day6 ? 5 : 6
+				})
+				.Select(group => new { group.Key.Channel, group.Key.Status, group.Key.Day, Count = group.Count() }));
+			foreach (var row in rows)
 			{
-				channel = new CommunicationChannelDeliveryDto { Channel = row.Channel };
-				channels.Add(row.Channel, channel);
-				result.Channels.Add(channel);
+				var outcome = GetDeliveryOutcome(row.Status);
+				AddDeliveryCounts(result.Totals, outcome, row.Count);
+				AddDeliveryCounts(result.Daily[offset + row.Day], outcome, row.Count);
+				if (!channels.TryGetValue(row.Channel, out var channel))
+				{
+					channel = new CommunicationChannelDeliveryDto { Channel = row.Channel };
+					channels.Add(row.Channel, channel);
+					result.Channels.Add(channel);
+				}
+				AddDeliveryCounts(channel, outcome, row.Count);
 			}
-			AddDeliveryCounts(channel, outcome, row.Count);
 		}
+		if (snapshot != null)
+			await snapshot.CompleteAsync();
 		return result;
 	}
 

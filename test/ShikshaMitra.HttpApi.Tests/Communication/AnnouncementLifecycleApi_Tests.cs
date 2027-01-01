@@ -415,6 +415,41 @@ public class AnnouncementLifecycleApi_Tests(ShikshaMitraApiTestFactory factory) 
 		}
 	}
 
+	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Legacy_guardian_delivery_history_displays_and_searches_parent_and_child_separately()
+	{
+		var id = Guid.NewGuid();
+		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+		using (var scope = Factory.Services.CreateScope())
+		{
+			var services = scope.ServiceProvider;
+			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
+			using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			await services.GetRequiredService<IRepository<CommunicationCampaign, Guid>>().InsertAsync(new CommunicationCampaign(id, tenantId)
+			{
+				AcademicYearId = Factory.SeededAcademicYearId, CampaignType = "Announcement", Title = "Guardian presentation",
+				Status = CommunicationCampaignStatus.PartiallyFailed, PublishedAt = DateTimeOffset.UtcNow.AddHours(-1)
+			});
+			var parent = new CommunicationRecipientSnapshot(Guid.NewGuid(), tenantId)
+			{ CampaignId = id, RecipientType = "ParentGuardian", DisplayName = "Example Parent (Father of Example Child)" };
+			await services.GetRequiredService<IRepository<CommunicationRecipientSnapshot, Guid>>().InsertAsync(parent);
+			var attempts = services.GetRequiredService<IRepository<DeliveryAttempt, Guid>>();
+			foreach (var status in new[] { CommunicationDeliveryStatus.Delivered, CommunicationDeliveryStatus.Failed })
+				await attempts.InsertAsync(new DeliveryAttempt(Guid.NewGuid(), tenantId)
+				{ CampaignId = id, RecipientSnapshotId = parent.Id, Channel = CommunicationChannelType.Email, Status = status });
+			await unit.CompleteAsync();
+		}
+		foreach (var status in new[] { "Sent", "Failed" })
+		foreach (var search in new[] { "Example Parent", "Example Child" })
+		{
+			var result = await GetAndReadAsync<AnnouncementDeliveryListResult>($"{ScopedUrl($"/{id}/deliveries")}&status={status}&search={Uri.EscapeDataString(search)}");
+			result.TotalCount.ShouldBe(1);
+			result.Items.Single().RecipientName.ShouldBe("Example Parent");
+			result.Items.Single().StudentName.ShouldBe("Example Child");
+		}
+	}
+
 	[Theory]
 	[InlineData("publish")]
 	[InlineData("schedule")]

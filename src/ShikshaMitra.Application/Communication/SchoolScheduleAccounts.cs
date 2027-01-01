@@ -43,6 +43,12 @@ public class SchoolScheduleAccounts(IRepository<StudentPortalAccountLink, Guid> 
 
 		SchoolScheduleInvitee WithRecipientDetails(SchoolScheduleInvitee invitee, CommunicationRecipientSnapshot item)
 		{
+			if (item.RecipientType == "ParentGuardian")
+			{
+				var presentation = RecipientPresentation.For(item);
+				invitee = invitee with { GuardianDisplayName = presentation.Name,
+					GuardianStudentName = requestedFields?.Contains("student_name") == true ? presentation.StudentName : null };
+			}
 			if (captureEmail && CommunicationEmailDelivery.Address(item.Email) is { Length: > 0 } address)
 				invitee = invitee with { Email = address, EmailRecipientId = item.RecipientId };
 			if (requestedFields is { Count: > 0 } && personalization?.GetValueOrDefault(item.Id) is { } fields)

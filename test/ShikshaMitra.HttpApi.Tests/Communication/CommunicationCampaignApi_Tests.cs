@@ -801,7 +801,7 @@ public class CommunicationCampaignApi_Tests : ShikshaMitraApiTestBase
 			attempts.Single(row => row.Channel == CommunicationChannelType.Email).Complete("Failed", "Rejected");
 			var secondFailure = new SchoolScheduleDirectDelivery
 			{
-				Person = new(Guid.NewGuid(), null, "Second synthetic recipient", false),
+				Person = new(Guid.NewGuid(), null, "Synthetic Parent (Mother of Synthetic Child)", false, PortalAccountType: "guardian"),
 				Channel = CommunicationChannelType.InApp
 			};
 			secondFailure.Complete("Failed", "No eligible In-App account");
@@ -836,6 +836,11 @@ public class CommunicationCampaignApi_Tests : ShikshaMitraApiTestBase
 		Assert.Equal(3, details!.TotalCount);
 		Assert.Equal(2, details.RetryableCount);
 		Assert.All(details.Items, failed => Assert.Equal("Invited", failed.NotificationType));
+		var guardian = Assert.Single(details.Items.Where(failed => failed.RecipientType == "ParentGuardian"));
+		Assert.Equal("Synthetic Parent", guardian.RecipientName);
+		Assert.Equal("Synthetic Child", guardian.StudentName);
+		var childSearch = await Client.GetFromJsonAsync<SchoolScheduleDeliveryList>($"{schedules}/{id}/deliveries?academicYearId={yearId}&occurrenceKey={nextKey}&status=Failed&search=Synthetic%20Child", JsonOptions);
+		Assert.Equal(guardian.Id, Assert.Single(childSearch!.Items).Id);
 		var individual = details.Items.Single(failed => failed.RecipientName == "Organizer");
 		var retryUrl = $"{schedules}/{id}/deliveries/retry";
 		using var individualResponse = await Client.PostAsJsonAsync(retryUrl, new SchoolScheduleDeliveryRetry(yearId, nextKey, individual.Id), JsonOptions);

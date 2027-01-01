@@ -125,6 +125,8 @@ public class FamilyAppointmentAppService(
 	{
 		await RequireStaffAsync();
 		FamilyCommunicationPaging.Validate(input.SkipCount, input.MaxResultCount);
+		var (createdFrom, createdTo) = FamilyCommunicationPaging.NormalizeRange(input.CreatedFrom, input.CreatedTo);
+		var (startFrom, startTo) = FamilyCommunicationPaging.NormalizeRange(input.StartFrom, input.StartTo);
 		var studentQuery = await studentScope.ApplyCurrentUserScopeAsync(await students.GetQueryableAsync());
 		if (input.BoardId.HasValue) studentQuery = studentQuery.Where(x => x.AcademicBoardId == input.BoardId);
 		if (input.MediumId.HasValue) studentQuery = studentQuery.Where(x => x.AcademicMediumId == input.MediumId);
@@ -134,6 +136,10 @@ public class FamilyAppointmentAppService(
 					join student in studentQuery on appointment.StudentId equals student.Id
 					where appointment.TenantId == CurrentTenant.Id
 					select new { Appointment = appointment, StudentName = (student.FirstName ?? "") + " " + (student.LastName ?? "") };
+		if (createdFrom.HasValue) query = query.Where(x => x.Appointment.CreatedAt >= createdFrom.Value);
+		if (createdTo.HasValue) query = query.Where(x => x.Appointment.CreatedAt < createdTo.Value);
+		if (startFrom.HasValue) query = query.Where(x => x.Appointment.StartAt >= startFrom.Value);
+		if (startTo.HasValue) query = query.Where(x => x.Appointment.StartAt < startTo.Value);
 		if (!string.IsNullOrWhiteSpace(input.Search))
 		{
 			var search = input.Search.Trim().ToLowerInvariant();
@@ -142,14 +148,16 @@ public class FamilyAppointmentAppService(
 		}
 		var counts = await AsyncExecuter.ToListAsync(query.GroupBy(x => x.Appointment.Status)
 			.Select(x => new { Status = x.Key, Count = x.LongCount() }));
+		var totalCount = counts.SingleOrDefault(x => x.Status == input.Status)?.Count ?? 0;
+		var statusCounts = counts.ToDictionary(x => x.Status, x => x.Count);
+		if (!input.IncludeItems) return new([], totalCount, statusCounts);
 		var rows = await AsyncExecuter.ToListAsync(query.Where(x => x.Appointment.Status == input.Status)
 			.OrderByDescending(x => x.Appointment.CreatedAt).ThenByDescending(x => x.Appointment.Id)
 			.Skip(input.SkipCount).Take(input.MaxResultCount));
 		return new(rows.Select(x => new AppointmentWorklistRow(x.Appointment.Id, x.StudentName,
 			x.Appointment.TeacherName, x.Appointment.Reason, x.Appointment.StartAt, x.Appointment.DurationMinutes,
 			x.Appointment.Status, x.Appointment.DeclineReason, x.Appointment.CreatedAt)).ToList(),
-			counts.SingleOrDefault(x => x.Status == input.Status)?.Count ?? 0,
-			counts.ToDictionary(x => x.Status, x => x.Count));
+			totalCount, statusCounts);
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Communication.Appointments.View)]

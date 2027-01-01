@@ -110,6 +110,94 @@ public class CommunicationDeliveryPerformanceApi_Tests(ShikshaMitraApiTestFactor
 	}
 
 	[Fact]
+	public async Task Selected_period_spanning_multiple_windows_reconciles_school_day_and_channel_counts()
+	{
+		var year = Factory.SeededAcademicYearId;
+		var current = await ReadPerformanceAsync(year);
+		var from = current.ToDate.AddDays(-20);
+		var to = from.AddDays(9);
+		var selection = $"{PerformanceUrl}?academicYearId={year}&fromDate={from:yyyy-MM-dd}&toDate={to:yyyy-MM-dd}";
+		var before = await GetAndReadAsync<CommunicationDeliveryPerformanceDto>(selection);
+		before.FromDate.ShouldBe(from);
+		before.ToDate.ShouldBe(to);
+		before.Daily.Select(day => day.Date).ShouldBe(Enumerable.Range(0, 10).Select(from.AddDays));
+		var zone = TimeZoneInfo.FindSystemTimeZoneById(before.TimeZone);
+		DateTime Boundary(DateOnly date) => TimeZoneInfo.ConvertTimeToUtc(date.ToDateTime(TimeOnly.MinValue), zone);
+		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+		using (var scope = Factory.Services.CreateScope())
+		{
+			var services = scope.ServiceProvider;
+			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
+			using var uow = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: true);
+			var db = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+			var campaign = new CommunicationCampaign(Guid.NewGuid(), tenantId)
+			{
+				CampaignType = "Notification", AcademicYearId = year, Title = "Multi-window dashboard delivery", Body = "Test"
+			};
+			db.Add(campaign);
+			foreach (var (time, channel, status) in new[]
+			{
+				(Boundary(from).AddSeconds(-1), CommunicationChannelType.InApp, CommunicationDeliveryStatus.Delivered),
+				(Boundary(from), CommunicationChannelType.InApp, CommunicationDeliveryStatus.Delivered),
+				(Boundary(from.AddDays(7)).AddSeconds(-1), CommunicationChannelType.Email, CommunicationDeliveryStatus.Failed),
+				(Boundary(from.AddDays(7)), CommunicationChannelType.InApp, CommunicationDeliveryStatus.Sent),
+				(Boundary(to.AddDays(1)).AddSeconds(-1), CommunicationChannelType.WebPush, CommunicationDeliveryStatus.Read),
+				(Boundary(to.AddDays(1)), CommunicationChannelType.InApp, CommunicationDeliveryStatus.Delivered)
+			})
+				db.Add(new DeliveryAttempt(Guid.NewGuid(), tenantId)
+				{
+					CampaignId = campaign.Id, Channel = channel, Status = status, CreationTime = time, Destination = "sample"
+				});
+			await db.SaveChangesAsync();
+			await uow.CompleteAsync();
+		}
+
+		var after = await GetAndReadAsync<CommunicationDeliveryPerformanceDto>(selection);
+		(after.Totals.Attempts - before.Totals.Attempts).ShouldBe(4);
+		(after.Totals.Confirmed - before.Totals.Confirmed).ShouldBe(2);
+		(after.Totals.Exceptions - before.Totals.Exceptions).ShouldBe(1);
+		(after.Totals.Unconfirmed - before.Totals.Unconfirmed).ShouldBe(1);
+		after.Daily.Select((day, index) => day.Attempts - before.Daily[index].Attempts)
+			.ShouldBe(new[] { 1, 0, 0, 0, 0, 0, 1, 1, 0, 1 });
+		after.Channels.Sum(channel => channel.Attempts).ShouldBe(after.Totals.Attempts);
+		after.Daily.Sum(day => day.Confirmed).ShouldBe(after.Totals.Confirmed);
+		(after.Channels.Single(channel => channel.Channel == CommunicationChannelType.InApp).Attempts -
+			before.Channels.Single(channel => channel.Channel == CommunicationChannelType.InApp).Attempts).ShouldBe(2);
+		var oneDay = await GetAndReadAsync<CommunicationDeliveryPerformanceDto>($"{PerformanceUrl}?academicYearId={year}&fromDate={to:yyyy-MM-dd}&toDate={to:yyyy-MM-dd}");
+		oneDay.Daily.Count.ShouldBe(1);
+		oneDay.Totals.Attempts.ShouldBe(after.Daily[^1].Attempts);
+	}
+
+	[Theory]
+	[InlineData("&fromDate=2026-12-01")]
+	[InlineData("&toDate=2026-12-01")]
+	[InlineData("&fromDate=2026-12-02&toDate=2026-12-01")]
+	[InlineData("&fromDate=2026-01-01&toDate=2026-04-04")]
+	[InlineData("&fromDate=0001-01-01&toDate=0001-01-01")]
+	[InlineData("&fromDate=9999-12-31&toDate=9999-12-31")]
+	public async Task Both_dashboard_endpoints_reject_invalid_selected_periods(string range)
+	{
+		var yearQuery = $"?academicYearId={Factory.SeededAcademicYearId}{range}";
+		using var delivery = await Client.GetAsync(PerformanceUrl + yearQuery);
+		using var announcements = await Client.GetAsync("/api/announcements/dashboard" + yearQuery);
+		delivery.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		announcements.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+	}
+
+	[Fact]
+	public async Task Both_dashboard_endpoints_accept_a_93_day_inclusive_period()
+	{
+		const string range = "&fromDate=2026-01-01&toDate=2026-04-03";
+		var query = $"?academicYearId={Factory.SeededAcademicYearId}{range}";
+		var delivery = await GetAndReadAsync<CommunicationDeliveryPerformanceDto>(PerformanceUrl + query);
+		var announcements = await GetAndReadAsync<AnnouncementDashboardDto>("/api/announcements/dashboard" + query);
+		delivery.Daily.Count.ShouldBe(93);
+		announcements.PublishedDaily.Count.ShouldBe(93);
+		delivery.FromDate.ShouldBe(new DateOnly(2026, 1, 1));
+		announcements.ToDate.ShouldBe(new DateOnly(2026, 4, 3));
+	}
+
+	[Fact]
 	public async Task Invalid_academic_year_is_forbidden()
 	{
 		using var response = await Client.GetAsync($"{PerformanceUrl}?academicYearId={Guid.NewGuid()}");
@@ -150,6 +238,8 @@ public class CommunicationDeliveryPerformanceApi_Tests(ShikshaMitraApiTestFactor
 		restricted.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, "Communication.Dashboard.View");
 		using var response = await restricted.GetAsync($"{PerformanceUrl}?academicYearId={Factory.SeededAcademicYearId}");
 		response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		using var ranged = await restricted.GetAsync($"{PerformanceUrl}?academicYearId={Factory.SeededAcademicYearId}&fromDate=2026-01-01&toDate=2026-01-10");
+		ranged.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 	}
 
 	private async Task<CommunicationDeliveryPerformanceDto> ReadPerformanceAsync(Guid year)

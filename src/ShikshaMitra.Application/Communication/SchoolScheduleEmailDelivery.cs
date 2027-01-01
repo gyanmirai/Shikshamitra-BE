@@ -45,7 +45,7 @@ public sealed class SchoolScheduleEmailDelivery(CommunicationEmailDelivery email
 		foreach (var person in recipients)
 		{
 			var (subject, body) = Render(notice, person);
-			await sender.QueueAsync(person.Email!, subject, body, isBodyHtml: false);
+			await sender.QueueAsync(person.Email!, subject, AnnouncementFormatRenderer.EmailHtml(body, notice.DocumentLinks), isBodyHtml: true);
 		}
 		return true;
 	}
@@ -61,7 +61,7 @@ public sealed class SchoolScheduleEmailDelivery(CommunicationEmailDelivery email
 		{
 			CampaignId = scheduleId, RecipientSnapshotId = delivery.Id, Channel = CommunicationChannelType.Email,
 			ProviderName = CommunicationEmailDelivery.Smtp, Destination = delivery.Person.Email!, Subject = subject,
-			Body = body, AttemptNumber = delivery.AttemptNumber
+			Body = body, HtmlBody = AnnouncementFormatRenderer.EmailHtml(body, notice.DocumentLinks), AttemptNumber = delivery.AttemptNumber
 		});
 	}
 
@@ -82,6 +82,10 @@ public sealed class SchoolScheduleEmailDelivery(CommunicationEmailDelivery email
 		if (notice.Action != "Cancelled" && !string.IsNullOrWhiteSpace(notice.ActionLink))
 			body += "\n\n" + notice.ActionLink;
 
-		return (subject, AnnouncementFormatRenderer.AppendDocumentLinks(body, notice.Action == "Cancelled" ? null : notice.DocumentLinks));
+		var values = SchoolScheduleInboxDelivery.FormatValues(notice, person) with { Message = body,
+			DocumentLinks = notice.Action == "Cancelled" ? null : notice.DocumentLinks };
+		if (notice.Private || notice.Title is "Private meeting" or "Private event")
+			values = values with { RecipientType = "User", RecipientName = values.Recipient?.Name, Personalization = null, DocumentLinks = null };
+		return (subject, AnnouncementFormatRenderer.Render(CommunicationChannelType.Email, null, values, false, true).Body);
 	}
 }

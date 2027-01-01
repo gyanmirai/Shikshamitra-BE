@@ -19,9 +19,9 @@ public sealed class PeopleSearchInput
 }
 
 public sealed record StudentPeopleSearchMatch(Guid Id, string Name, string? Identifier, Guid? AcademicYearId,
-	string? AcademicYearName, string? StandardName, string? DivisionName, string? BoardName);
+	string? AcademicYearName, string? StandardName, string? DivisionName, string? BoardName, bool HasPhoto);
 
-public sealed record StaffPeopleSearchMatch(Guid Id, string Name, string? Identifier, string? JobTitle, string? Department);
+public sealed record StaffPeopleSearchMatch(Guid Id, string Name, string? Identifier, string? JobTitle, string? Department, bool HasPhoto);
 
 public sealed record PeopleSearchResponse(IReadOnlyList<StudentPeopleSearchMatch> Students, IReadOnlyList<StaffPeopleSearchMatch> Staff,
 	bool HasMoreStudents, bool HasMoreStaff);

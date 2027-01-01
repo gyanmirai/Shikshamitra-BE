@@ -28,9 +28,10 @@ public class StaffPeopleSearchReader(IEmployeeRepository employees, EmployeeSear
 				(first + " " + last).ToLower().Contains(term) || (first + " " + middle + " " + last).ToLower().Contains(term)
 			 orderby code == term descending, first, last, employee.Id
 			 select new { employee.Id, FirstName = first, MiddleName = middle, LastName = last,
-				 employee.EmployeeCode, employee.Designation, employee.Department }).Take(rowLimit), cancellationToken);
+				 employee.EmployeeCode, employee.Designation, employee.Department,
+				 HasPhoto = !string.IsNullOrWhiteSpace(employee.ProfilePictureBlobName) }).Take(rowLimit), cancellationToken);
 		return rows.Select(row => new StaffPeopleSearchMatch(row.Id,
 			string.Join(" ", new[] { row.FirstName, row.MiddleName, row.LastName }.Where(part => !string.IsNullOrWhiteSpace(part))),
-			row.EmployeeCode, row.Designation, row.Department)).ToList();
+			row.EmployeeCode, row.Designation, row.Department, row.HasPhoto)).ToList();
 	}
 }

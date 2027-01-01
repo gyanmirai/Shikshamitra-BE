@@ -1,4 +1,5 @@
 using System;
+using ShikshaMitra.Common;
 using System.Linq;
 using System.Threading.Tasks;
 using Volo.Abp.BlobStoring;
@@ -7,22 +8,29 @@ using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Uow;
 using Volo.Abp.BackgroundJobs;
 using Volo.Abp.Linq;
+using Volo.Abp.MultiTenancy;
 
 namespace ShikshaMitra.TenantSettings.Reports;
 
 public class InstituteReportRetention(IInstituteReportJobRepository jobs, IBlobContainer blobs,
-	IBackgroundJobManager background, IAsyncQueryableExecuter executor) : ITransientDependency
+	IBackgroundJobManager background, IAsyncQueryableExecuter executor, ICurrentTenant tenant, ReportRetentionPolicy policy) : ITransientDependency
 {
 	[UnitOfWork]
 	public virtual async Task PurgeAsync()
 	{
 		var cutoff = DateTime.UtcNow;
-		var query = await jobs.GetQueryableAsync();
-		foreach (var job in await executor.ToListAsync(query.Where(x => x.ExpiresAt <= cutoff && x.BlobName != null).OrderBy(x => x.ExpiresAt).Take(100)))
+		var school = tenant.Id;
+		if (!school.HasValue || school == Guid.Empty) return;
+		var query = (await jobs.GetQueryableAsync()).Where(x => x.TenantId == school);
+		if (policy.ForSchool(school) != ReportCleanupMode.Preserve)
 		{
-			await blobs.DeleteAsync(job.BlobName!);
-			job.RemoveExpiredFile();
-			await jobs.UpdateAsync(job);
+			foreach (var job in await executor.ToListAsync(query.Where(x => x.ExpiresAt <= cutoff && x.BlobName != null).OrderBy(x => x.ExpiresAt).Take(100)))
+			{
+				if (tenant.Id != school || policy.ForSchool(school) == ReportCleanupMode.Preserve) break;
+				await blobs.DeleteAsync(job.BlobName!);
+				job.RemoveExpiredFile();
+				await jobs.UpdateAsync(job);
+			}
 		}
 		var queueTimeout = cutoff.AddDays(-1);
 		var legacyTimeout = cutoff.AddHours(-1);

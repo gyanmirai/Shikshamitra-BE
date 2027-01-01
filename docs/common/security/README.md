@@ -2,7 +2,65 @@
 
 Cross-cutting backend security documentation.
 
+- [ASVS Level 2 review register and verification procedure](./asvs-level-2.md)
+
 - [Permission consistency standard and mandatory checklist](./permission-consistency.md)
 - [Permission consistency validation and outstanding findings](./permission-consistency-validation.md)
 - [Fresh FullDemo release and recovery steps](./permission-consistency-release.md)
 - [Permission-driven administrator access](./admin-bypass-permissions.md)
+- [Transport report permissions and export fields](./transport-report-access.md)
+- [Attendance row security pilot and staging decision](./attendance-row-security.md)
+
+## Pull requests to main
+
+The [Security Regression workflow](../../../.github/workflows/security-regression.yml) runs with read-only repository access. It does not deploy. Keep the local release checks in place.
+
+1. The `source-security` job checks the proposed history and merge result with a checksum-pinned Gitleaks release. Findings are redacted. Treat exposed credentials as incidents even after the file changes.
+2. The `security-backend` job audits direct and transitive NuGet dependencies. High and critical advisories or audit service failures block the build. The Release builds enable .NET security analyzers and treat the listed diagnostics as errors. The [diagnostic check](../../../scripts/testing/check-security-diagnostics.py) additionally blocks CA2100 and CA5394 in changed files. Existing warnings elsewhere remain visible for review.
+3. The regression job runs permission, tenant, migration, recovery, document, reporting, banking and payroll checks using synthetic data. Its PostgreSQL service is disposable. Keep production settings and deployment credentials out of the workflow.
+
+After publication, have an administrator require both checks in the rules for `main` and protect changes to workflow and validation files with independent review. Use an approved disposable pull request with a deliberately failing assertion in `SecurityReleaseWorkflow_Tests`. Confirm GitHub denies merging, then fix the assertion and confirm the updated commit passes. Record the commit IDs, check URLs and merge decision. A successful local test cannot verify those settings.
+
+## Check account coverage before enforcing MFA
+
+Use an authorized read-only connection for one environment at a time. Run the [account coverage query](../../../scripts/deployment/account-coverage.sql) once for the host and separately for each school on its own connection. Replace placeholders with approved identifiers. Keep the output restricted.
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -v scope=host -v cohort=all -f scripts/deployment/account-coverage.sql
+psql -X -v ON_ERROR_STOP=1 -v scope='SCHOOL_UUID' -v cohort='ROLE_UUID' -f scripts/deployment/account-coverage.sql
+```
+
+Use `all` for a baseline, then check administrator, finance, HR and support role IDs separately. A user with several roles can appear in several results. Investigate empty cohorts against the authorized roster. Review direct grants, inherited permissions and emergency accounts separately. The query counts the local two-factor flag for active accounts and excludes soft-deleted users. Verify actual challenges, external identity policies, recovery and suspension with synthetic accounts before enabling enforcement.
+
+## Authenticator enrollment
+
+The account owner can enroll a time-based authenticator app. Both endpoints require authentication. The application resolves the current identity and checks the school, active status, password-change requirement and impersonation claim. Clients cannot choose a user ID. Keep host and school tests separate.
+
+- `POST /api/security/me/authenticator/begin` checks the current password before issuing a new setup key and a ten-minute ASP.NET Core Data Protection ticket. For an enrolled account, a password alone returns only the enrollment status. Replacement requires the current password and consumes an unused recovery code. Replacement requires a confirmed email address. The ticket holds the proposed key until confirmation.
+- `POST /api/security/me/authenticator/confirm` validates the ticket against the account, tenant and security stamp. A valid authenticator code enables verification and returns ten recovery codes once. The restricted identity security log records `AuthenticatorEnrolled` or `AuthenticatorReplaced`. Replacement rotates the security stamp and recovery codes and queues an alert to the confirmed email. Restrict job storage and verify delivery before the pilot. Keep enforcement on to reject prior session proofs. Exclude request and response bodies from log collection.
+- The Next.js credentials flow follows [ABP's password grant](https://github.com/abpframework/abp/blob/ecc3c95dba1d2061c81d35121e17c3db1ef696cd/modules/openiddict/src/Volo.Abp.OpenIddict.AspNetCore/Volo/Abp/OpenIddict/Controllers/TokenController.Password.cs). A challenge, an invalid code or a used recovery code must never issue an access token.
+
+Before rollout, verify all instances in one environment share a protected Data Protection key ring, keep other environments isolated and confirm clock synchronization. Restrict access to identity token storage, backups and logs. Confirm protection at rest for authenticator keys and recovery material. A successful local login does not prove those controls. Rehearse recovery and lost-device handling with synthetic users. Never ask a user to send an authenticator key or recovery code to support.
+
+See [Microsoft's authenticator guidance](https://learn.microsoft.com/en-us/aspnet/core/security/authentication/identity-enable-qrcodes?view=aspnetcore-10.0) and [OWASP's factor replacement guidance](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors). Use the [privileged account recovery drill](privileged-account-recovery.md) before enabling a pilot cohort.
+
+## Privileged API access
+
+The default value of `Security:RequirePrivilegedMfa` is true. Keep enforcement enabled in each deployed environment. Test fixtures with synthetic identities use a separate configuration. The enforcement suite exercises the actual bearer flow with the policy on.
+
+- School and host API requests check the current account on its own connection. Missing, disabled and deleted accounts receive HTTP 401.
+- The policy covers host users and school administrator, IT administrator, HR, finance and accountant roles. It also checks grants assigned directly or through current roles, including organization-unit roles. Read [the query](../../../src/ShikshaMitra.EntityFrameworkCore/HostTenants/AccessReadDbContext.Mfa.cs) for the exact names. A grant can trigger verification even if another rule restricts its use. Self-service HR grants can therefore require setup.
+- Until enrollment, those users receive HTTP 403 and `MFA_ENROLLMENT_REQUIRED` on application APIs except the two self-service setup POSTs. Access tokens obtained with a password still require these server checks. Review any additional resource server before allowing it to accept the same tokens.
+- For enrolled accounts the server verifies a protected claim issued after successful second-factor authentication. The claim expires after twelve hours by default. Set `Security:MfaSessionHours` to an integer from 1 through 24. The server clamps values outside that range and applies changes to newly issued proofs. Each proof is bound to the account, school and security stamp. Refresh preserves the original expiration. A stale or missing claim requires a new sign-in. Only clients supporting this challenge should enter the pilot.
+
+### Deployment checks
+
+1. Confirm the frontend challenge and setup screens are available, every instance uses the same protected key ring in this environment, the roster is current and assisted recovery has been rehearsed. Schedule a reauthentication window.
+2. Test a host administrator, school administrator, custom payroll role, direct finance grant and ordinary account. Promote an active user while signed in. Verify the existing token loses workspace access. Try setup, sign-in and refresh, then suspend the account. Verify another school remains unaffected.
+3. Run `PrivilegedMfaApi_Tests` and the disposable PostgreSQL permission integration suite. Measure full HTTP p95 under representative load. If verification, recovery or latency fails, hold rollout and preserve the last tested deployment. Do not use an enforcement override to recover an individual account.
+
+## Temporary school support
+
+Apply migration `20261231052220_SchoolSupportDiagnostics` before enabling the [support endpoints](../../modules/host-tenants/api.md#school-support-diagnostics). Verify the shared protected key ring and clock synchronization. Restrict case records to authorized staff. Check the named operator and school using a separate verified channel before approval.
+
+Run `SchoolSupportApi_Tests` and rehearse suspension, simultaneous approval and revocation across instances with synthetic schools. Verify that only the two setup flags and expiry are returned. Match grant IDs to timestamped reads in restricted storage. Preserve these records under the approved audit retention schedule. For rollback, remove the grants to the two permissions and revert the application while keeping both tables. A schema downgrade drops the audit history.

@@ -26,15 +26,18 @@ using ShikshaMitra.TenantSettings.Standards;
 using Shouldly;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Authorization.Permissions;
+using Volo.Abp.BlobStoring;
 using Volo.Abp.Identity;
 using Volo.Abp.MultiTenancy;
 using Volo.Abp.Uow;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace ShikshaMitra.TenantSettings;
 
 public class InstituteReportTestFactory : SchoolDocumentsTestFactory
 {
+	internal ReportReadBarrier Reads { get; } = new();
 	public System.Collections.Concurrent.ConcurrentQueue<string> Commands { get; } = new();
 	public Dictionary<Guid, UserScopeContext> Scopes { get; } = [];
 	public Dictionary<Guid, UserScopeContext> ScopesAfterNextResolution { get; } = [];
@@ -49,6 +52,8 @@ public class InstituteReportTestFactory : SchoolDocumentsTestFactory
 		builder.ConfigureTestServices(services => {
 			services.Configure<Volo.Abp.EntityFrameworkCore.AbpDbContextOptions>(options => options.PreConfigure(context =>
 				context.DbContextOptions.AddInterceptors(new InstituteReportCommandRecorder(Commands))));
+			services.AddTransient<IBlobContainer>(provider => new ReportTestBlobContainer(
+				provider.GetRequiredService<IBlobContainerFactory>().Create(BlobContainerNameAttribute.GetContainerName<DefaultContainer>()), Reads));
 			services.AddSingleton<IUserScopeService>(provider =>
 			{
 				var units = provider.GetRequiredService<IUnitOfWorkManager>();
@@ -91,7 +96,7 @@ public class InstituteReportAiHandler(Func<string> response, Action<string> capt
 }
 
 [Trait("Module", "TenantSettings"), Trait("Tier", "Critical")]
-public partial class InstituteReportApi_Tests(InstituteReportTestFactory factory) : IClassFixture<InstituteReportTestFactory>
+public partial class InstituteReportApi_Tests(InstituteReportTestFactory factory, ITestOutputHelper output) : IClassFixture<InstituteReportTestFactory>
 {
 	private const string Url = "/api/app/institute-setup-report";
 	[Fact]
@@ -125,29 +130,60 @@ public partial class InstituteReportApi_Tests(InstituteReportTestFactory factory
 			(await scope.ServiceProvider.GetRequiredService<IRepository<InstituteReportJob, Guid>>().GetAsync(job.Id)).Status.ShouldBe("Failed");
 		}
 	}
-	[Fact]
-	public async Task Expired_files_are_unavailable_and_retention_removes_the_private_blob_reference()
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task Expired_files_are_unavailable_and_retention_removes_the_private_blob_reference(bool revoke)
 	{
 		var (client, tenant, _) = await ClientAsync(); using var http = client;
 		var response = await client.PostAsJsonAsync(Url + "/exports", new InstituteReportRequest { ReportType = "shift-register", Format = "csv" });
 		var job = (await response.Content.ReadFromJsonAsync<InstituteReportJobDto>())!;
 		using (var scope = factory.Services.CreateScope()) await scope.ServiceProvider.GetRequiredService<InstituteReportExportJob>().ExecuteAsync(new() { JobId = job.Id, TenantId = tenant });
+		var download = $"{Url}/exports/{job.Id}/download";
+		var original = await client.GetByteArrayAsync(download);
+		original.ShouldNotBeEmpty();
+		if (revoke)
+		{
+			using var revoked = await client.PostAsync($"{Url}/exports/{job.Id}/revoke", null);
+			revoked.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+		}
+		string blob;
 		using (var scope = factory.Services.CreateScope())
 		{
 			using var school = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
 			using var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
 			var repository = scope.ServiceProvider.GetRequiredService<IRepository<InstituteReportJob, Guid>>();
 			var record = await repository.GetAsync(job.Id);
+			blob = record.BlobName.ShouldNotBeNull();
 			typeof(InstituteReportJob).GetProperty(nameof(InstituteReportJob.ExpiresAt))!.SetValue(record, DateTime.UtcNow.AddMinutes(-1));
 			await repository.UpdateAsync(record); await unit.CompleteAsync();
 		}
-		(await client.GetAsync($"{Url}/exports/{job.Id}/download")).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		var denied = revoke ? HttpStatusCode.Forbidden : HttpStatusCode.BadRequest;
+		(await client.GetAsync(download)).StatusCode.ShouldBe(denied);
 		using (var scope = factory.Services.CreateScope())
 		{
 			using var school = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
+			var config = new ConfigurationBuilder().AddInMemoryCollection().Build();
+			config["ReportRetention:HeldSchools"] = tenant.ToString();
+			using (var hold = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true))
+			{
+				var held = ActivatorUtilities.CreateInstance<InstituteReportRetention>(scope.ServiceProvider,
+					new ShikshaMitra.Common.ReportRetentionPolicy(config));
+				await held.PurgeAsync();
+				await hold.CompleteAsync();
+			}
+			using (var check = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true))
+			{
+				(await scope.ServiceProvider.GetRequiredService<IRepository<InstituteReportJob, Guid>>().GetAsync(job.Id)).BlobName.ShouldBe(blob);
+				var heldBytes = await scope.ServiceProvider.GetRequiredService<IBlobContainer>().GetAllBytesOrNullAsync(blob);
+				heldBytes.ShouldNotBeNull().ShouldBe(original);
+				await check.CompleteAsync();
+			}
+			(await client.GetAsync(download)).StatusCode.ShouldBe(denied);
 			await scope.ServiceProvider.GetRequiredService<InstituteReportRetention>().PurgeAsync();
 			using var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
 			(await scope.ServiceProvider.GetRequiredService<IRepository<InstituteReportJob, Guid>>().GetAsync(job.Id)).BlobName.ShouldBeNull();
+			(await scope.ServiceProvider.GetRequiredService<IBlobContainer>().ExistsAsync(blob)).ShouldBeFalse();
 		}
 	}
 	[Theory]

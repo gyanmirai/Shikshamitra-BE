@@ -23,6 +23,7 @@ public partial class PayrollPreviewPostgres_Tests
 		await PayrollTestHelper.SetSchoolProfileForTestAsync(Factory, "Synthetic payroll school", "Synthetic school address");
 		var (year, number, _) = PayrollRunRules.ParseMonth(month);
 		var bank = await PayrollTestHelper.CreatePayrollBankForMonthAsync(Factory, Client, new DateTime(year, number, 1));
+		using var reviewer = await CreateScopedTestClientAsync(Guid.NewGuid());
 		var issued = new HashSet<Guid>();
 		foreach (var size in new[] { 1, 51 })
 		{
@@ -45,7 +46,7 @@ public partial class PayrollPreviewPostgres_Tests
 					draftId = (await generator.GenerateOrGetFromSnapshotAsync(ids.Single(), month)).Id;
 				});
 			}
-			using var review = await Client.PostAsJsonAsync("/api/payroll/run/reviews", new PayrollRunReviewRequest
+			using var review = await reviewer.PostAsJsonAsync("/api/payroll/run/reviews", new PayrollRunReviewRequest
 			{
 				OperationId = Guid.NewGuid(), PreviewRunId = run.Id, AcademicYearId = run.AcademicYearId,
 				Month = month, EmployeeIds = ids

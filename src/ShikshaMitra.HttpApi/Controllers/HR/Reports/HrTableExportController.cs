@@ -1,3 +1,4 @@
+using ShikshaMitra.Constants.Permissions;
 using System;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
@@ -8,7 +9,8 @@ using Volo.Abp.AspNetCore.Mvc;
 
 namespace ShikshaMitra.Controllers.HR.Reports;
 
-[Authorize, Area("app"), RemoteService(Name = "Default"), Route("api/hr/table-exports")]
+[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+[Authorize(ShikshaMitraSubmodulePermissions.HR.Reports.Export), Area("app"), RemoteService(Name = "Default"), Route("api/hr/table-exports")]
 public class HrTableExportController(IHrTableExportAppService exports) : AbpControllerBase
 {
 	[HttpPost] public Task<HrTableExportStatus> CreateAsync(HrTableExportRequest request) => exports.CreateAsync(request);

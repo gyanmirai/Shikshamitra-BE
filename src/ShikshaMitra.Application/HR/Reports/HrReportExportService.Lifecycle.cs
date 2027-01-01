@@ -133,6 +133,7 @@ public partial class HrReportExportService
 		await using var memory = new MemoryStream();
 		await stream.CopyToAsync(memory);
 		var format = HrReportProjection.NormalizeFormat(job.Format);
+		await WriteAuditAsync(job.Id, "report_file_released", "Payroll report file released", new { format, job.RowCount });
 		return new HrReportDownloadDto
 		{
 			Bytes = memory.ToArray(),

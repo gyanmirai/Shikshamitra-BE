@@ -37,11 +37,16 @@ public class LeaveYearEndSettlementAppService(
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.LeaveManagement_SettingLeavePolicy.View)]
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.Reports.Export)]
 	public async Task<List<LeaveYearEndSettlementItemDto>> GetExportAsync(
 		Guid runId, LeaveYearEndSettlementRowsRequest input)
 	{
 		await EnsureSchoolWideAccessAsync();
-		return await reader.GetExportAsync(runId, input);
+		var rows = await reader.GetExportAsync(runId, input);
+		await LazyServiceProvider.LazyGetRequiredService<ShikshaMitra.HR.Audit.HrAuditWriter>().WriteAsync(
+			null, "leave_settlement", runId, "Leave settlement", "settlement_export_released",
+			"Leave settlement rows released", context: new { rowCount = rows.Count });
+		return rows;
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.LeaveManagement_SettingLeavePolicy.Edit)]

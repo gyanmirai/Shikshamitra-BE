@@ -33,6 +33,42 @@ public class EmployeePayrollApi_Tests : ShikshaMitraApiTestBase
 
 	public EmployeePayrollApi_Tests(ShikshaMitraApiTestFactory factory) : base(factory) { }
 
+	[Fact]
+	public async Task Pending_bank_setup_is_private_retryable_and_bound_to_one_decision()
+	{
+		var id = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "BankReview");
+		var url = $"{BaseUrl}/{id}/payroll";
+		var patch = new EmployeePayrollProfileDetailsPatch { BankDetails = BuildPayrollContract().BankDetails };
+		async Task<EmployeePayrollResponse> Submit()
+		{
+			(await Client.PatchAsJsonAsync(url + "/profile-details", patch, JsonOptions)).EnsureSuccessStatusCode();
+			return (await Client.GetFromJsonAsync<EmployeePayrollResponse>(url, JsonOptions))!;
+		}
+		var original = await Submit();
+		original.BankDetails?.AccountNumber.ShouldBeNullOrEmpty();
+		var request = original.PendingBankReview.ShouldNotBeNull();
+		request.SubmittedByMe.ShouldBeTrue();
+		(await Submit()).PendingBankReview!.Id.ShouldBe(request.Id);
+		var decision = $"{url}/bank-changes/{request.Id}/decision";
+		using var reader = CreatePermissionClient(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View,
+			ShikshaMitraSubmodulePermissions.HR.PayrollManagement_PayrollStructure.View);
+		var restricted = await reader.GetFromJsonAsync<EmployeePayrollResponse>(url, JsonOptions);
+		restricted!.PendingBankReview.ShouldBeNull();
+		(await reader.PostAsJsonAsync(decision, true)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await Client.PostAsJsonAsync(decision, true)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		patch.BankDetails!.AccountNumber = "8888888888";
+		(await Client.PatchAsJsonAsync(url + "/profile-details", patch, JsonOptions)).IsSuccessStatusCode.ShouldBeFalse();
+		(await Client.PostAsJsonAsync(decision, false)).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+		var replacement = (await Submit()).PendingBankReview!;
+		replacement.Id.ShouldNotBe(request.Id);
+		using var reviewer = await PayrollBankTest.CreateReviewerAsync(Factory);
+		(await reviewer.PostAsJsonAsync(decision, true)).IsSuccessStatusCode.ShouldBeFalse();
+		(await reviewer.PostAsJsonAsync($"{url}/bank-changes/{replacement.Id}/decision", false)).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+		var rejected = await Client.GetFromJsonAsync<EmployeePayrollResponse>(url, JsonOptions);
+		rejected!.PendingBankReview.ShouldBeNull();
+		rejected.BankDetails?.AccountNumber.ShouldBeNullOrEmpty();
+	}
+
 	#region Tier 0 � Critical
 
 	[Fact]
@@ -43,6 +79,7 @@ public class EmployeePayrollApi_Tests : ShikshaMitraApiTestBase
 		var url = $"{BaseUrl}/{empId}/payroll";
 		var seed = BuildPayrollContract();
 		(await Client.PutAsJsonAsync(url, seed, JsonOptions)).EnsureSuccessStatusCode();
+		await PayrollBankTest.ApproveAsync(Factory, url);
 		using var response = await Client.GetAsync(url);
 		response.StatusCode.ShouldBe(HttpStatusCode.OK);
 		var payroll = await response.Content.ReadFromJsonAsync<EmployeePayrollResponse>(JsonOptions);
@@ -1248,6 +1285,7 @@ public class EmployeePayrollApi_Tests : ShikshaMitraApiTestBase
 
 		var putResponse = await Client.PutAsJsonAsync($"{BaseUrl}/{empId}/payroll", request, JsonOptions);
 		putResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+		await PayrollBankTest.ApproveAsync(Factory, $"{BaseUrl}/{empId}/payroll");
 		var getResponse = await Client.GetAsync($"{BaseUrl}/{empId}/payroll");
 		getResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
 		var body = await getResponse.Content.ReadFromJsonAsync<EmployeePayrollResponse>(JsonOptions);
@@ -1269,11 +1307,13 @@ public class EmployeePayrollApi_Tests : ShikshaMitraApiTestBase
 		var initial = BuildPayrollContract();
 		initial.EarningComponents = [new SalaryComponentContract { Name = "One-time award", Amount = 500m, IsFixed = true, IsTemp = true, ApplicableMonth = new DateTime(2026, 10, 1) }];
 		(await Client.PutAsJsonAsync($"{BaseUrl}/{id}/payroll", initial, JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.OK);
+		await PayrollBankTest.ApproveAsync(Factory, $"{BaseUrl}/{id}/payroll");
 		var before = await Client.GetFromJsonAsync<EmployeePayrollResponse>($"{BaseUrl}/{id}/payroll", JsonOptions);
 		var response = await Client.PatchAsJsonAsync($"{BaseUrl}/{id}/payroll/profile-details", new EmployeePayrollProfileDetailsPatch {
 			BankDetails = new BankDetailsContract { BankName = "Updated Bank", BranchName = "New Branch", AccountHolderName = "Test Employee", AccountNumber = "9876543210", IfscCode = "SBIN0001234" }
 		}, JsonOptions);
 		response.StatusCode.ShouldBe(HttpStatusCode.NoContent, await response.Content.ReadAsStringAsync());
+		await PayrollBankTest.ApproveAsync(Factory, $"{BaseUrl}/{id}/payroll");
 		var after = await Client.GetFromJsonAsync<EmployeePayrollResponse>($"{BaseUrl}/{id}/payroll", JsonOptions);
 		after!.BankDetails!.BankName.ShouldBe("Updated Bank");
 		System.Text.Json.JsonSerializer.Serialize(after.SalaryDetails).ShouldBe(System.Text.Json.JsonSerializer.Serialize(before!.SalaryDetails));
@@ -1319,6 +1359,7 @@ public class EmployeePayrollApi_Tests : ShikshaMitraApiTestBase
 	{
 		var id = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "PatchInvalid");
 		(await Client.PutAsJsonAsync($"{BaseUrl}/{id}/payroll", BuildPayrollContract(), JsonOptions)).EnsureSuccessStatusCode();
+		await PayrollBankTest.ApproveAsync(Factory, $"{BaseUrl}/{id}/payroll");
 		var response = await Client.PatchAsJsonAsync($"{BaseUrl}/{id}/payroll/profile-details", new EmployeePayrollProfileDetailsPatch {
 			BankDetails = new BankDetailsContract { BankName = "Should not save", AccountHolderName = "Test", AccountNumber = "1234567890", IfscCode = "SBIN0001234" },
 			AttendanceIntegration = new EmployeeAttendanceIntegration { TotalWorkingHourPerMonth = -1 }
@@ -1406,6 +1447,7 @@ public class EmployeePayrollApi_Tests : ShikshaMitraApiTestBase
 		var url = $"{BaseUrl}/{id}/payroll";
 		var seed = BuildPayrollContract();
 		(await Client.PutAsJsonAsync(url, seed, JsonOptions)).EnsureSuccessStatusCode();
+		await PayrollBankTest.ApproveAsync(Factory, url);
 		var grants = new List<string> { ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View,
 			ShikshaMitraSubmodulePermissions.HR.PayrollManagement_PayrollStructure.View };
 		if (employeeEdit) grants.Add(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.Edit);
@@ -1582,4 +1624,33 @@ public class EmployeePayrollApi_Tests : ShikshaMitraApiTestBase
 		Guid AttendancePolicyId,
 		Guid ReplacementPayrollPolicyId,
 		Guid LeavePolicyId);
+}
+
+internal static class PayrollBankTest
+{
+	internal static async Task<System.Net.Http.HttpClient> CreateReviewerAsync(ShikshaMitraApiTestFactory factory)
+	{
+		var id = Guid.NewGuid();
+		var school = Guid.Parse(TestAuthHandler.TestTenantId);
+		using var scope = factory.Services.CreateScope();
+		var services = scope.ServiceProvider;
+		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(school);
+		using var unit = services.GetRequiredService<Volo.Abp.Uow.IUnitOfWorkManager>().Begin(new Volo.Abp.Uow.AbpUnitOfWorkOptions(), requiresNew: true);
+		var db = await services.GetRequiredService<Volo.Abp.EntityFrameworkCore.IDbContextProvider<ShikshaMitra.EntityFrameworkCore.ShikshaMitraDbContext>>().GetDbContextAsync();
+		db.Add(new Volo.Abp.Identity.IdentityUser(id, $"reviewer-{id:N}", $"{id:N}@example.invalid", school));
+		db.Add(new ShikshaMitra.Security.UserScope.UserScopeAssignment(Guid.NewGuid(), school, userId: id));
+		await unit.CompleteAsync();
+		var reviewer = factory.CreateClient();
+		reviewer.DefaultRequestHeaders.Add(TestAuthHandler.TestUserIdHeader, id.ToString());
+		return reviewer;
+	}
+
+	internal static async Task ApproveAsync(ShikshaMitraApiTestFactory factory, string url)
+	{
+		using var reviewer = await CreateReviewerAsync(factory);
+		var payroll = await reviewer.GetFromJsonAsync<EmployeePayrollResponse>(url);
+		var pending = payroll!.PendingBankReview.ShouldNotBeNull();
+		pending.SubmittedByMe.ShouldBeFalse();
+		(await reviewer.PostAsJsonAsync($"{url}/bank-changes/{pending.Id}/decision", true)).EnsureSuccessStatusCode();
+	}
 }

@@ -356,7 +356,7 @@ The existing readiness refresh remains the explicit reconciliation path for an a
 | POST `/api/student/onboarding/{caseId}/credentials/link-parent` | Onboarding.Edit and Identity.Users.Update plus current tenant, enrolled case scope and stamp. Accepts `{concurrencyStamp,siblingParentSelection?,confirmExistingParentAccess?}`. Explicit Onboarding confirmation uses the exact own saved Father/Mother/Guardian relationship/email/user ID and a scoped verified source-child Parent association without requiring Admissions family confirmation. Omitting the new flag retains the confirmed-sibling contract. Returns the workspace without new identity, password, email intent or enrollment/Finance writes. |
 | GET `/api/student/onboarding/{caseId}/credential-emails` | Onboarding.View and current academic scope; returns student/guardian rows including NotRequested/Blocked, mailbox, enabled flag and server canSend. No password/token fields. |
 | POST same route | Onboarding.Edit and current scope; `{accountType, concurrencyStamp?}` uses the onboarding case stamp and current mandatory readiness. Returns durable status; already-pending requests are idempotent. |
-| POST `/api/student/onboarding/{caseId}/documents/override` | Retained route rejects required-document override attempts; use canonical workflow evidence and verification. |
+| POST `/api/student/onboarding/{caseId}/documents/override` | Removed HTTP route. Use canonical workflow evidence and verification. |
 
 Email status DTO includes id, accountType, email, status, message, sentAt, attemptCount, emailEnabled and canSend.
 For the explicit Father/Mother admission flow, the credentials workspace adds `parentSibling` with current eligible candidates, selection/link status, optional saved selection, review blockers and server `canLink`/`canRetrySetup` capabilities.
@@ -491,11 +491,26 @@ The scoped `/students` and `/workspace` attendance rows include optional `guardi
 The Class Teacher dashboard's Attendance Reports link sets `assignedClassesOnly=true` on the register read. This option intersects the report's existing tenant, academic scope, and supplied placement filters with the current employee's active class assignments before counting or paging.
 
 
+### Student report export permissions
+
+For Attendance, Records and Admissions, use the View and Add permissions of the corresponding report module. The requester must remain active in the same school. The server checks source and record access separately. A saved file never grants access by itself.
+
+| Action | Required access | Result after removal of Add |
+|---|---|---|
+| Preview | View and current source scope | Preview remains scoped |
+| History | View, current school and requester | Personal history remains visible with `canDownload=false` |
+| Queue and publish | View, Add and current source scope | No new export can be published |
+| Download | View, Add, ownership, current authority and unexpired file | HTTP 403 even with a previously saved URL |
+
+The standard Eligible Attendance Register workbook includes roll number, student name, expected days, recorded days, unmarked days, present credit, attendance, completion and state. It omits contact, identity, bank and guardian details. Enhanced requests have separate report-specific fields and masking rules.
+
+The restricted ABP audit log records `StudentReportExport` actions for generation and authorized release. The log attributes the event to the school and requester. Its action parameters contain only the job UUID, report type as the operational purpose, format and row count. Release records the server's decision to return the file. It cannot confirm that the client received every byte.
+
 Eligible Attendance Register preview uses the same paged `/api/students/attendance/register` endpoint. The separate `/api/students/attendance/reports/exports` route lists requests owned by the signed-in staff member across academic years. It supports `reportType=EligibleRegister`, search, sorting and paging. Creating an export accepts the register's explicit dates and filters, `format` (`pdf` or `excel`), and a UUID `clientKey`. Repeating a key with the same filters returns the original job. Empty results and conflicting keys are rejected.
 
 Enhanced attendance requests use optional `criteria` with `boardIds`, `mediumIds`, `classIds`, `divisionIds`, `genders`, `attendanceStatuses`, and `recordingStatuses`. Empty arrays include all authorized values, and the server intersects the selected academic hierarchy and teacher assignments. The six display names are Student Attendance Register, Daily Attendance Summary, Daily Attendance by Gender, Monthly Attendance Summary, Monthly Student Strength, and Student Strength Trend. Report type identifiers and legacy saved requests remain compatible. With `criteria`, all six use `POST /api/students/attendance/reports/preview` and the same projection for preview and PDF/Excel. The response adds full-filtered-cohort `summary` values. The register includes GR Number and placement and enforces existing identity visibility for the report and source profile years. Gender filters use the existing demographic visibility check. Register attendance statuses include `BelowTarget`, `MeetsTarget`, `Provisional`, and `NotAvailable`, with recording statuses `Complete`, `Provisional`, and `NotExpected`. Daily and monthly attendance summaries support `Present`, `Absent`, `ApprovedLeave`, `Unmarked` and `NoUnmarked` or `HasUnmarked`; these filters identify matching division rows without removing other attendance outcomes from their calculations. Strength-only reports support scope and gender. Monthly rows include net change. Totals avoid adding class subtotals to division counts, and the trend compares first opening and last closing snapshots. Mixed legacy scope and enhanced criteria are rejected so the effective scope is unambiguous.
 
-Attendance Reports View permits reading history and downloading a ready file. Add is also required to queue or cancel. `POST /exports/{id}/cancel` cancels queued or running jobs. `GET /exports/{id}/download` returns the stored PDF or workbook while the job is ready and within its seven-day lifetime. The worker exports the full matching register in batches and rechecks the requesting user's permissions and class scope. Download rechecks current scope against the saved class paths and the exported enrollments, including historical placements within the saved dates.
+Attendance Reports View permits reading personal history. Add is also required to queue, cancel or download a file. `POST /exports/{id}/cancel` cancels queued or running jobs. `GET /exports/{id}/download` returns the stored PDF or workbook while the job is ready and within its seven-day lifetime. The worker exports the full matching register in batches and rechecks the requesting user's permissions and class scope. Download rechecks current scope against the saved class paths and the exported enrollments, including historical placements within the saved dates.
 
 **Daily Strength & Attendance Summary** (`DailyStrengthAttendanceSummary`) and **Daily Strength & Gender Summary** (`DailyStrengthGenderSummary`) use `POST /api/students/attendance/reports/preview`. Pass `reportType`, the same academic scope, one school date in both `startDate` and `endDate`, and preview paging. The response contains `columns`, `rows`, and `totalCount`. The existing exports endpoint accepts the same `reportType` plus format and client key. `EligibleRegister` remains the default for requests that omit `reportType`. History supports each Attendance report type and existing saved jobs.
 
@@ -1678,7 +1693,7 @@ Both filters apply before `totalCount` and paging.
 Optional `sorting` accepts one column and an `asc` or `desc` direction for `reportType`, `fileName`, `creationTime`, `completedAt`, `expiresAt`, `rowCount` or `status`.
 The default is newest creation time first, and job ID breaks ties for every order.
 `completedAt` comes from the audit timestamp of completed jobs and remains available after expiry when recorded.
-Download uses the existing owner, per-report authority, saved subject scope where applicable, and expiry checks.
+Download requires current Records Reports View and Add grants, ownership, per-report authority, saved subject scope where applicable, and an unexpired job.
 
 ## Student Records report export formats
 
@@ -1704,7 +1719,7 @@ The existing `/api/students/records/reports` preview and export job endpoints su
 | `AgeSummary` | Age (years), Active students |
 
 All five require `academicYearId`. Optional `boardId`, `mediumId`, `standardId` and `divisionId` narrow the authorized cohort. The population is Directory-eligible active students with an active enrollment in the selected year, counted once. `studentId` and `status` are unsupported.
-Reports View and Student List View authorize the scoped read. Reports Add additionally authorizes queueing and cancellation. Existing job ownership, authority checks and expiration apply.
+Reports View and Student List View authorize the scoped read. Reports Add is required for queueing, cancellation and download. Existing job ownership, authority checks and expiration apply.
 Preview `totalCount` is the number of groups and `grandTotal` is the full-filter active student count, independent of paging. Both export formats include every group and a Grand total row.
 
 `AgeSummary` requires `ageAsOf` as a school calendar date in `YYYY-MM-DD`. The same saved date controls preview, queued generation and the workbook sheet name. The other summary types do not accept this field.
@@ -1771,7 +1786,7 @@ The existing Records report routes accept the following types. All require `acad
 | `AdmissionCategoryList` | Active students grouped by saved original Admission Track. Optional `admissionTrack` accepts `General`, `Rte`, `Management`, `Staff` or `NotRecorded`. | Excel |
 | `StudentDataVerification` | Read-only list of active students with missing visible DOB, GR number, division or primary phone. | Excel |
 
-Reports View and Student List View gate preview. Queueing requires Reports Add. The admission category list also requires Applications View. New admissions requires Applications View and Onboarding View. Registers show Transfer outcomes when Transitions View allows them; other users see the general Left status. All reports reuse academic scope and Records field masks. The saved subject scope is checked again on publication and download.
+Reports View and Student List View gate preview. Queueing and download require Reports Add. The admission category list also requires Applications View. New admissions requires Applications View and Onboarding View. Registers show Transfer outcomes when Transitions View allows them; other users see the general Left status. All reports reuse academic scope and Records field masks. The saved subject scope is checked again on publication and download.
 
 The Student Detail picker uses the existing Directory endpoint with `requireEnrollment=true` and the selected academic year. The option limits results to Records-eligible students with a matching scoped enrollment, and applies Identity masks from both the selected and profile year.
 
@@ -1870,7 +1885,7 @@ Preview and generation also accept optional `omitSchoolBranding`. With `true`, t
 
 ## Admission Reports
 
-All routes below use `/api/student/enrollment/admissions/reports`. They require `Students.Admissions.Reports.View` and an active tenant staff identity. Generation also requires `Students.Admissions.Reports.Add`.
+All routes below use `/api/student/enrollment/admissions/reports`. They require `Students.Admissions.Reports.View` and an active tenant staff identity. Generation and download also require `Students.Admissions.Reports.Add`.
 
 | Route | Contract |
 |---|---|

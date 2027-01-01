@@ -8,6 +8,7 @@ using OpenIddict.Abstractions;
 using OpenIddict.Server.AspNetCore;
 using ShikshaMitra.Students.Portal;
 using ShikshaMitra.HostTenants;
+using ShikshaMitra.Middleware;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Identity;
 using Volo.Abp.OpenIddict.Controllers;
@@ -56,6 +57,15 @@ public class StudentPortalTokenController : TokenController
 		return await base.HandleShouldChangePasswordOnNextLoginAsync(request, user, currentPassword);
 	}
 
+	protected override async Task<IActionResult> HandleTwoFactorLoginAsync(OpenIddictRequest request, IdentityUser user)
+	{
+		var result = await base.HandleTwoFactorLoginAsync(request, user);
+		if (result is SignInResult signIn)
+			LazyServiceProvider.LazyGetRequiredService<MfaSessionProof>()
+				.Issue(signIn.Principal, user.Id, user.TenantId, user.SecurityStamp);
+		return result;
+	}
+
 	protected override async Task<IActionResult> SetSuccessResultAsync(OpenIddictRequest request, IdentityUser user)
 	{
 		if (!await TenantActivity.IsActiveAsync(user.TenantId)) return DenyInactiveTenant();
@@ -84,6 +94,12 @@ public class StudentPortalTokenController : TokenController
 	{
 		if (!await TenantActivity.IsActiveAsync(user.TenantId)) return false;
 		if (!await base.PreSignInCheckAsync(user)) return false;
+		if (user.TwoFactorEnabled && HttpContext.GetOpenIddictServerRequest()?.IsRefreshTokenGrantType() == true)
+		{
+			var prior = await HttpContext.AuthenticateAsync(OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
+			if (prior.Principal == null || !LazyServiceProvider.LazyGetRequiredService<MfaSessionProof>()
+				.IsVerified(prior.Principal, user.Id, user.TenantId, user.SecurityStamp)) return false;
+		}
 		if (!await PortalLogin.IsPortalUserAsync(user)) return true;
 		if (!user.EmailConfirmed || !await PortalLogin.CanAccessAsync(user)) return false;
 		// Password grants have no previous session. ABP validates the password and

@@ -216,6 +216,22 @@ public class HrReportingWorkspaceApi_Tests(ShikshaMitraApiTestFactory factory) :
 	}
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Report_View_And_Source_Allow_Reading_But_Not_Export()
+	{
+		await PrepareAsync();
+		using var reader = Factory.CreateClient();
+		reader.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
+			string.Join(',', ShikshaMitraSubmodulePermissions.HR.Reports.View, ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View));
+		var response = await reader.PostAsJsonAsync(Root + "/runs", new HrReportCreateRunDto { TemplateId = "builtin:staff-directory", Revision = 1 }, JsonOptions);
+		response.EnsureSuccessStatusCode();
+		var run = (await response.Content.ReadFromJsonAsync<HrReportRunDto>(JsonOptions))!;
+		var path = Root + "/runs/" + run.Id;
+		(await reader.GetAsync(path)).StatusCode.ShouldBe(HttpStatusCode.OK);
+		(await reader.PostAsync(path + "/exports?format=excel", null)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await reader.GetAsync(path + "/download?format=pdf")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+	}
+	[Fact]
+	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Revoking_Source_Access_Should_Block_An_Existing_Run()
 	{
 		await PrepareAsync();

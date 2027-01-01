@@ -27,6 +27,8 @@ public class EmployeePayrollDetailsConfiguration : IEntityTypeConfiguration<Empl
 		builder.Property(x => x.BranchName).HasConversion(EmployeeFieldProtection.Text("Payroll.BranchName"));
 		builder.Property(x => x.AccountHolderName).HasConversion(EmployeeFieldProtection.Text("Payroll.AccountHolderName"));
 		builder.Property(x => x.AccountNumber).HasConversion(EmployeeFieldProtection.Text("Payroll.AccountNumber"));
+		builder.Property(x => x.BankReviewVersion).IsConcurrencyToken();
+		builder.Property(x => x.PendingBankChange).HasConversion(EmployeeFieldProtection.Text("Payroll.PendingBankChange"));
 		builder.Property(x => x.IfscCode).HasConversion(EmployeeFieldProtection.Text("Payroll.IfscCode"));
 		builder.Property(x => x.PfRule).HasMaxLength(100);
 		builder.Property(x => x.EpfNumber).HasConversion(EmployeeFieldProtection.Text("Payroll.EpfNumber"));

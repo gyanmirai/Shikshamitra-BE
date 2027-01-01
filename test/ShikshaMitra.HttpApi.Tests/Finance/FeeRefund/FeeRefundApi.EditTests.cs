@@ -51,7 +51,7 @@ public partial class FeeRefundApi_Tests
     [InlineData(true, false)]
     [InlineData(false, false)]
     [InlineData(true, true)]
-    public async Task Administrator_can_decide_the_same_pending_refund_after_editing(bool approve, bool previouslyAffected)
+    public async Task Refund_editor_cannot_decide_even_as_administrator(bool approve, bool previouslyAffected)
     {
         var student = await FeeRefundTestHelper.SeedStudentWithPaidDueFeeAsync(Client, Factory.Services);
         var makerId = Guid.NewGuid();
@@ -88,7 +88,16 @@ public partial class FeeRefundApi_Tests
         if (previouslyAffected)
             await SimulatePreviousEditAsync(saved.Id, adminId);
 
-        var pending = (await admin.GetFromJsonAsync<FeeRefundListResultDto>(pendingUrl + "&awaitingMyReview=true", JsonOptions))!
+        var reviewUrl = pendingUrl + "&awaitingMyReview=true";
+        (await admin.GetFromJsonAsync<FeeRefundListResultDto>(reviewUrl, JsonOptions))!.Items.ShouldBeEmpty();
+        var editorDetail = (await admin.GetFromJsonAsync<FeeRefundRequestDto>(url, JsonOptions))!;
+        editorDetail.AvailableActions.ShouldBe(new[] { "edit" });
+
+        var checkerId = Guid.NewGuid();
+        await FeeRefundTestHelper.SeedCheckerScopeAsync(Factory.Services, checkerId);
+        await FeeRefundTestHelper.SetAdministratorAsync(Factory.Services, checkerId, true);
+        using var checker = CreateClientAs(checkerId);
+        var pending = (await checker.GetFromJsonAsync<FeeRefundListResultDto>(reviewUrl, JsonOptions))!
             .Items.ShouldHaveSingleItem();
         pending.Id.ShouldBe(saved.Id);
         pending.VoucherNumber.ShouldBe(saved.VoucherNumber);
@@ -123,9 +132,16 @@ public partial class FeeRefundApi_Tests
         var ownDecision = await teacher.PostAsJsonAsync($"{url}/reject", rejection, JsonOptions);
         (await ownDecision.Content.ReadAsStringAsync()).ShouldContain(FeeRefundErrorCodes.MakerCheckerViolation);
 
-        var decision = approve
+        using var denied = approve
             ? await admin.PostAsJsonAsync($"{url}/approve", approval, JsonOptions)
             : await admin.PostAsJsonAsync($"{url}/reject", rejection, JsonOptions);
+        denied.IsSuccessStatusCode.ShouldBeFalse();
+        (await denied.Content.ReadAsStringAsync()).ShouldContain(FeeRefundErrorCodes.MakerCheckerViolation);
+        (await FeeRefundTestHelper.GetRefundExpensesAsync(Factory.Services, saved.Id)).ShouldBeEmpty();
+
+        var decision = approve
+            ? await checker.PostAsJsonAsync($"{url}/approve", approval, JsonOptions)
+            : await checker.PostAsJsonAsync($"{url}/reject", rejection, JsonOptions);
         decision.StatusCode.ShouldBe(HttpStatusCode.OK, await decision.Content.ReadAsStringAsync());
         var decided = (await decision.Content.ReadFromJsonAsync<FeeRefundRequestDto>(JsonOptions))!;
         decided.Status.ShouldBe(approve ? FeeRefundStatus.Processed : FeeRefundStatus.Rejected);

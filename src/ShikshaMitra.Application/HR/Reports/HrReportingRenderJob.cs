@@ -68,6 +68,7 @@ public class HrReportingRenderJob(IRepository<HrReportRun, Guid> runs, IReposito
 		if (args.Format == "excel" ? run.ExcelReady : run.PdfReady) return;
 		var actorPrincipal = await access.PrincipalAsync(run.OwnerUserId);
 		using var actor = principal.Change(actorPrincipal);
+		await access.EnsureExportAsync(run.OwnerUserId);
 		await access.EnsureDesignAsync(JsonSerializer.Deserialize<HrReportDesignDto>(run.DefinitionJson, HrReportingEngine.Json)!, run.OwnerUserId);
 		await capturedAccess.EnsureAsync(run);
 		var result = JsonSerializer.Deserialize<HrReportingResult>(run.ResultJson, HrReportingEngine.Json)!;
@@ -81,6 +82,7 @@ public class HrReportingRenderJob(IRepository<HrReportRun, Guid> runs, IReposito
 			await blobs.SaveAsync(HrReportingWorkspaceAppService.BlobName(run, args.Format), bytes, overrideExisting: true);
 		}
 		if (run.ExpiresAt <= clock.Now) throw HrReportingEngine.Invalid("This result expired during file preparation. Generate a new report.");
+		await access.EnsureExportAsync(run.OwnerUserId);
 		run.AttachExport(args.Format); await runs.UpdateAsync(run, true); await uow.CompleteAsync();
 	}
 }

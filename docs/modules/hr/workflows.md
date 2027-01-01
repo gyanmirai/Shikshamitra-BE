@@ -280,7 +280,7 @@ A payroll operator cannot change their own compensation, salary structure, payro
 The same restriction applies to adjustments, reviews, submission, section approval, issuance, payment and payslip corrections.
 The server checks the selected employee records against the signed-in user's account in the current school and rejects the whole batch if any record belongs to that user.
 Route that employee separately to another authorized operator and choose an independent approver for their batch.
-When a school allows self-finalization, a submitter can still finalize other employees' pay.
+The submitter cannot finalize the same payroll batch, even when it contains only other employees. Withdraw and resubmit any pending self-assigned batch to route it to an independent approver.
 
 Payroll lock blocks affected selected employees when the register reports an approved leave coverage conflict.
 The lock, submission and approval dialogs also name selected staff whose leave for the month is still pending or reviewed.
@@ -611,6 +611,7 @@ Configured school name and address are required for draft PDFs and official issu
 Draft PDFs use the saved school facts rather than the tenant display name or employee name.
 Missing school facts block document rendering with the existing actionable error while payroll preparation remains available.
 Direct finalization repeats current-preview, review, setup and insurance checks under the tenant payroll fence.
+For direct and section-review locks, the server compares the signed-in finalizer with the recorded reviewer of every selected employee. A match on any row rejects the entire selection with `HR:Payroll:030065` before issuance. A section override reason cannot waive this rule. The same check applies when finalizing an individual draft payslip. Have another authorized operator with matching employee scope finalize the reviewed selection.
 After persistence starts, an issuance exception aborts the lock transaction instead of committing a partial slip or delivery intent.
 Issued downloads read stored bytes; changes to employee, bank, school or renderer facts cannot silently alter them.
 The preview endpoint also returns those stored bytes once a revision is issued.

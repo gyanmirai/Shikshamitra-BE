@@ -45,9 +45,9 @@ public class PayrollSubmissionCreator(
 			var setting = await access.ReadSettingsAsync();
 			if (setting?.Mode != PayrollApprovalSettings.Active) throw new BusinessException("PAYROLL_WORKFLOW_NOT_ACTIVE");
 			if (setting.Version != command.ExpectedSettingsVersion) throw new BusinessException("PAYROLL_SETTINGS_VERSION_CONFLICT");
-			var approver = command.SelfFinalize ? actor : await routing.SelectApproverAsync(setting, ids);
-			if (command.SelfFinalize && (!setting.AllowSelfFinalization || !await access.CanApproveAsync(actor, true)))
+			if (command.SelfFinalize)
 				throw new BusinessException("PAYROLL_APPROVER_UNAVAILABLE");
+			var approver = await routing.SelectApproverAsync(setting, ids);
 			if (command.PreviousSubmissionId is { } previousId)
 			{
 				var previous = await reader.GetBatchAsync(previousId);
@@ -63,7 +63,7 @@ public class PayrollSubmissionCreator(
 			var staffClaims = await batches.ReadAvailableClaimsAsync(period, ids);
 			var batch = await batches.CreateBatchAsync(command, period, academicYear, revision, setting.Version,
 				ready, staffClaims, approver);
-			var roles = new PayrollSubmissionRoles(true, command.SelfFinalize, false);
+			var roles = new PayrollSubmissionRoles(true, false, false);
 			var result = await journal.RecordAsync(batch, setting, roles, "submit", command.CommandKey, fingerprint, null, false);
 			await notifications.PayrollChangedAsync(batch);
 			return result;

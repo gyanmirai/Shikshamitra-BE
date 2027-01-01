@@ -44,6 +44,10 @@ public class StudentRecordPayloadService(
 		"custom-details" or StudentRecordGrNumberService.Section => "Correction",
 		_ => throw new BusinessException("Students:Records:InvalidSection")
 	};
+	internal static string CapturePhoto(Guid studentId, string? blobName) =>
+		Canonical(JsonSerializer.Serialize(new { photoDraftId = (Guid?)null, currentBlobName = blobName,
+			photoUrl = string.IsNullOrWhiteSpace(blobName) ? null : $"/api/students/records/{studentId}/photo" }, ValueJsonOptions));
+
 	public Task<string> CaptureAsync(Guid studentId, string section, string? recordedSourceSet = null) => CaptureCoreAsync(studentId, section, recordedSourceSet, null);
 	internal Task<string> CaptureAsync(Guid studentId, string section, StudentRecordSectionReadScope scope) => CaptureCoreAsync(studentId, section, null, scope);
 	private async Task<string> CaptureCoreAsync(Guid studentId, string section, string? recordedSourceSet, StudentRecordSectionReadScope? scope)
@@ -188,9 +192,7 @@ public class StudentRecordPayloadService(
 			default: throw new BusinessException("Students:Records:InvalidSection");
 		}
 	}
-	internal static string CapturePhoto(Student student) =>
-		Canonical(JsonSerializer.Serialize(new { photoDraftId = (Guid?)null, currentBlobName = student.PhotoBlobName,
-			photoUrl = string.IsNullOrWhiteSpace(student.PhotoBlobName) ? null : $"/api/students/records/{student.Id}/photo" }, ValueJsonOptions));
+	internal static string CapturePhoto(Student student) => CapturePhoto(student.Id, student.PhotoBlobName);
 
 	public static string Hash(string json) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Canonical(json))));
 	public static string Canonical(string json)

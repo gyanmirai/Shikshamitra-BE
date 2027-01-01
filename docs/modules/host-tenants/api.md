@@ -12,6 +12,12 @@ audience: humans-and-agents
 
 TL;DR: these endpoints accept typed details and enforce host identity in the application service.
 
+## Platform recovery
+
+`GET /api/host/session-context` returns `canRecoverHostAccounts`. It is false for school identities. A host operator must have the identity user update permission and active admin membership, MFA enrollment and account lockout enabled. Locked, impersonated and mandatory password change sessions cannot initiate recovery. Tenant administration permissions alone grant no recovery rights.
+
+The flag controls presentation only. Each [assisted recovery request](../../common/security/privileged-account-recovery.md#assisted-recovery-api) checks the operator, target and current workspace again. Use the suspended account UUID from the restricted case. No directory of host users is returned.
+
 ## Endpoints
 
 | Method and path | Exact permission |
@@ -73,3 +79,18 @@ The legacy tenant API rejects the reserved IsActive extra property; suspension m
 Generic tenant responses omit historical logo, banner and signature fields.
 Generic tenant writes ignore those fields and preserve the stored originals for migration.
 Use the [School Identity API](../institute-setup/api.md#school-identity-api) for asset management and access.
+
+## School support diagnostics
+
+All routes below start with `/api/security/support-access`. Require an active MFA session and the appropriate permission. Impersonation is excluded. Keep tickets out of URLs, logs, analytics and case notes.
+
+| Caller | Method and path | Result |
+|---|---|---|
+| Host operator | POST `request` with schoolId and caseId | Returns operatorId and a protected ticket valid for 15 minutes. Creates no grant. |
+| School administrator | POST `approve` with caseId, operatorId and ticket | Binds the verified request to the signed-in school for 30 minutes. Repeating an active approval by the same administrator preserves the deadline. Use a new case after revocation or expiry. |
+| School administrator | GET `school` | Returns active approvals and up to 50 recent closed approvals with read counts for that school. |
+| School administrator | POST `{id}/revoke` | Ends access and retains prior reads. |
+| Host operator | GET `mine` | Returns the operator's active approvals. |
+| Host operator | POST `{id}/diagnostics` | Records a read and returns only setupCompleted, academicStructureReady and expiresAtUtc. |
+
+Grant `ShikshaMitra.SupportAccess.Diagnostics` to designated host operators and `ShikshaMitra.SupportAccess.Manage` to authorized school administrators. The school side also requires current admin role membership. The API checks school activity before releasing diagnostics. A support approval confers no general tenant access.

@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
 using ShikshaMitra.EntityFrameworkCore.HostTenants;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.EntityFrameworkCore;
@@ -12,26 +13,48 @@ namespace ShikshaMitra.Middleware;
 
 // A signed access token can outlive its stored grant. Read the indexed account state on each server.
 public sealed class EmployeeSessionMiddleware(IDbContextProvider<AccessReadDbContext> access, ICurrentUser actor,
-	ICurrentTenant tenant, IUnitOfWorkManager units)
+	ICurrentTenant tenant, IUnitOfWorkManager units, IConfiguration configuration, MfaSessionProof proof)
 	: IMiddleware, ITransientDependency
 {
+	private readonly bool enforce = configuration.GetValue("Security:RequirePrivilegedMfa", true);
+
 	public async Task InvokeAsync(HttpContext context, RequestDelegate next)
 	{
-		if (actor.Id is { } id && tenant.Id is { } school && context.Request.Path.StartsWithSegments("/api") &&
-			await IsDisabledAsync(id, school, context))
+		if (actor.Id is { } id && context.Request.Path.StartsWithSegments("/api"))
 		{
-			context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-			return;
+			var status = await CheckAsync(id, actor.TenantId, context);
+			if (status != StatusCodes.Status200OK)
+			{
+				context.Response.StatusCode = status;
+				if (status == StatusCodes.Status403Forbidden)
+					await context.Response.WriteAsJsonAsync(new { errorCode = "MFA_ENROLLMENT_REQUIRED" });
+				return;
+			}
 		}
 
 		await next(context);
 	}
 
-	private async Task<bool> IsDisabledAsync(Guid id, Guid school, HttpContext context)
+	private async Task<int> CheckAsync(Guid id, Guid? school, HttpContext context)
 	{
-		// Dispose the account read before endpoints start their own write transactions.
+		using var accountTenant = tenant.Change(school);
 		using var read = units.Begin(requiresNew: true, isTransactional: false);
 		var db = await access.GetDbContextAsync();
-		return await db.IsDisabledAsync(id, school, context.RequestAborted);
+		if (!enforce && !context.Request.Path.StartsWithSegments("/api/security/support-access"))
+			return await db.IsDisabledAsync(id, school, context.RequestAborted)
+				? StatusCodes.Status401Unauthorized : StatusCodes.Status200OK;
+
+		var state = await db.GetLoginStateAsync(id, school, context.RequestAborted);
+		if (state is not { Active: true }) return StatusCodes.Status401Unauthorized;
+		if (state.Enrolled)
+			return proof.IsVerified(context.User, id, school, state.Stamp)
+				? StatusCodes.Status200OK : StatusCodes.Status401Unauthorized;
+
+		if (state.Privileged && !IsEnrollment(context.Request)) return StatusCodes.Status403Forbidden;
+		return StatusCodes.Status200OK;
 	}
+
+	private static bool IsEnrollment(HttpRequest request) =>
+		HttpMethods.IsPost(request.Method) &&
+		(request.Path == "/api/security/me/authenticator/begin" || request.Path == "/api/security/me/authenticator/confirm");
 }

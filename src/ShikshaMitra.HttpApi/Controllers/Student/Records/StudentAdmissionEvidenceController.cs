@@ -20,6 +20,7 @@ public class StudentAdmissionEvidenceController(IStudentAdmissionEvidenceAppServ
 	public async Task<Result<List<StudentAdmissionEvidenceDto>>> GetListAsync(Guid studentId) =>
 		Result.Success(await service.GetListAsync(studentId));
 
+	[Volo.Abp.Auditing.Audited]
 	[HttpGet("{evidenceId:guid}/download")]
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionDocuments.Download)]
 	public async Task<IActionResult> DownloadAsync(Guid studentId, Guid evidenceId)

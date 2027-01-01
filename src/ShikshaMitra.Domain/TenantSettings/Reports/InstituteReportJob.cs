@@ -45,5 +45,13 @@ public class InstituteReportJob : AuditedAggregateRoot<Guid>, IMultiTenant
 		BlobName = blob; Status = "Completed"; CompletedAt = DateTime.UtcNow; LeaseExpiresAt = null; LeaseId = null;
 	}
 	public void Fail() { Status = "Failed"; ErrorMessage = "Report generation failed. Generate the report again or contact your administrator."; CompletedAt = DateTime.UtcNow; LeaseExpiresAt = null; LeaseId = null; }
+	public bool RevokeDownload(DateTime now)
+	{
+		if (Status == "Revoked") return false;
+		if (Status != "Completed" || BlobName == null || ExpiresAt <= now)
+			throw new BusinessException("InstituteReports:FileUnavailable");
+		Status = "Revoked";
+		return true;
+	}
 	public void RemoveExpiredFile() { BlobName = null; }
 }

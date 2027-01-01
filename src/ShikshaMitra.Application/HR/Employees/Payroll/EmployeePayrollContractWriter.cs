@@ -35,6 +35,7 @@ public class EmployeePayrollContractWriter(
 		Guid employeeId,
 		PayrollContract input)
 	{
+		await bankAudit.LockAsync();
 		var payrollDetails = await payrollDetailsRepository.GetByEmployeeIdAsync(employeeId);
 		var before = new EmployeeBankAudit.Before(payrollDetails);
 		if (payrollDetails == null)

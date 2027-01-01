@@ -183,6 +183,21 @@ public partial class SalaryPaymentPostgres_Tests(ITestOutputHelper output)
 					AccountNumber = "9999992222", IfscCode = "SBIN0001234"
 				}
 			}));
+		var profile = $"/api/employees/{changed}/payroll";
+		var pending = await api.GetFromJsonAsync<EmployeePayrollResponse>(profile, Json);
+		pending!.BankDetails!.AccountHolderName.ShouldBe("=1+1");
+		pending.PendingBankReview!.Proposed.AccountHolderName.ShouldBe("Updated holder");
+		var decision = $"{profile}/bank-changes/{pending.PendingBankReview.Id}/decision";
+		(await api.PostAsJsonAsync(decision, true)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		using var unassigned = factory.CreateClient();
+		unassigned.DefaultRequestHeaders.Add(TestAuthHandler.TestUserIdHeader, Guid.NewGuid().ToString());
+		(await unassigned.PostAsJsonAsync(decision, true)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		using var reviewer = await ShikshaMitra.HR.Employees.PayrollBankTest.CreateReviewerAsync(factory);
+		(await reviewer.PostAsJsonAsync(decision, true)).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+		(await reviewer.PostAsJsonAsync(decision, true)).IsSuccessStatusCode.ShouldBeFalse();
+		var approved = await api.GetFromJsonAsync<EmployeePayrollResponse>(profile, Json);
+		approved!.PendingBankReview.ShouldBeNull();
+		approved.BankDetails!.AccountHolderName.ShouldBe("Updated holder");
 		await ShouldFailAsync(await api.PostAsJsonAsync(export, sheetInput), HRErrorCodes.SalaryBankSheetChanged);
 		(await AuditCountAsync("revealed", " salary bank sheet.")).ShouldBe(0);
 		await SetBankAsync(changed, "3333333333", "=1+1");

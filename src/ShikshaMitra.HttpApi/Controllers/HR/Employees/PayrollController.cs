@@ -18,6 +18,16 @@ namespace ShikshaMitra.Controllers.HR.Employees;
 [Authorize]
 public class PayrollController : AbpControllerBase
 {
+	[HttpPost("{employeeId}/payroll/bank-changes/{requestId:guid}/decision")]
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_PayrollStructure.Add)]
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.Edit)]
+	public virtual async Task<IActionResult> DecideBankChangeAsync(
+		[FromRoute] Guid employeeId, [FromRoute] Guid requestId, [FromBody, Required] bool? approve)
+	{
+		await _payrollAppService.ResolveBankChangeAsync(employeeId, requestId, approve!.Value);
+		return NoContent();
+	}
+
 	[HttpPatch("{employeeId}/payroll/profile-details")]
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_PayrollStructure.Add)]
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.Edit)]

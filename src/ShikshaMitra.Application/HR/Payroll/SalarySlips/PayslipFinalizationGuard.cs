@@ -20,7 +20,7 @@ public class PayslipFinalizationGuard(IRepository<PayrollRunReview, Guid> review
 	IEmployeeAttendanceRepository attendance, IEmployeeLeaveRepository leaves, IAsyncQueryableExecuter queries,
 	IRepository<PayrollRunItemSnapshot, Guid> snapshots, HrAttendanceTimeZoneStore timeZones) : ITransientDependency
 {
-	public async Task<PayrollRunItemSnapshot> RequireReviewedSnapshotAsync(SalarySlip slip)
+	public async Task<PayrollRunItemSnapshot> RequireReviewedSnapshotAsync(SalarySlip slip, Guid finalizer)
 	{
 		if (slip.TenantId is not Guid tenantId) throw new BusinessException(HRErrorCodes.PayslipConflict);
 		await ValidateAcceptedZoneKeysAsync(slip, tenantId);
@@ -36,7 +36,7 @@ public class PayslipFinalizationGuard(IRepository<PayrollRunReview, Guid> review
 		if (review?.PreviewRunId == null) throw new BusinessException(HRErrorCodes.PayrollReviewRequiredBeforeLock);
 		var run = await runs.GetAsync(review.PreviewRunId.Value);
 		await guard.EnsureCurrentAsync(run.Id, slip.MonthYear, run.AcademicYearId, [slip.EmployeeId]);
-		await guard.EnsureReviewedAsync(run.Id, [slip.EmployeeId]);
+		await guard.EnsureReviewedAsync(run.Id, [slip.EmployeeId], finalizer);
 		var verified = await evidence.ReadCurrentAsync(tenantId, run.Id, await revisions.ReadMonthAsync(slip.MonthYear),
 			slip.MonthYear, run.AcademicYearId, [slip.EmployeeId]);
 		if (verified is not { Count: 1 }) throw new BusinessException(HRErrorCodes.PayrollPreviewStale);

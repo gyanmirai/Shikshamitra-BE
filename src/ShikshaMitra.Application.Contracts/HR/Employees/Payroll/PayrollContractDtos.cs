@@ -14,8 +14,11 @@ public class PayrollContract
 	public EmployeePayrollPolicyOverrideContract? PolicyOverride { get; set; }
 }
 
+public sealed record PayrollBankReview(Guid Id, bool SubmittedByMe, BankDetailsContract Proposed);
+
 public class EmployeePayrollResponse : PayrollContract
 {
+	public PayrollBankReview? PendingBankReview { get; set; }
 	public Guid Id { get; set; }
 }
 

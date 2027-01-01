@@ -43,6 +43,20 @@ public class EmployeeSensitiveStorageApi_Tests(ShikshaMitraApiTestFactory factor
 		var url = $"/api/employees/{employee.Id}/payroll";
 		using var response = await Client.PutAsJsonAsync(url, new PayrollContract { BankDetails = bank }, JsonOptions);
 		response.EnsureSuccessStatusCode();
+		using (var pendingScope = Factory.Services.CreateScope())
+		{
+			var provider = pendingScope.ServiceProvider;
+			using var school = provider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
+			using var uow = provider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			var context = await provider.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+			var ciphertext = await context.Database.SqlQuery<string>($"""
+				SELECT "PendingBankChange" AS "Value" FROM "AppEmployeePayrollDetails" WHERE "EmployeeId" = {employee.Id}
+				""").SingleAsync();
+			ciphertext.ShouldNotBeNullOrEmpty();
+			ciphertext.ShouldNotContain(bank.AccountNumber!);
+			ciphertext.ShouldNotContain(bank.BankName!);
+		}
+		await PayrollBankTest.ApproveAsync(Factory, url);
 		var payroll = await Client.GetFromJsonAsync<EmployeePayrollResponse>(url, JsonOptions);
 		payroll!.BankDetails!.AccountNumber.ShouldBe(bank.AccountNumber);
 		using var reader = Factory.CreateClient();
@@ -57,7 +71,7 @@ public class EmployeeSensitiveStorageApi_Tests(ShikshaMitraApiTestFactory factor
 		using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
 		var db = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
 		var entries = await db.Set<HrAuditEvent>().Where(x => x.EntityId == employee.Id && x.EntityType == "employee_bank").ToListAsync();
-		var reveal = entries.SingleOrDefault(x => x.Action == "revealed");
+		var reveal = entries.SingleOrDefault(x => x.Action == "revealed" && x.ActorUserId == Guid.Parse(TestAuthHandler.TestUserId));
 		reveal.ShouldNotBeNull();
 		reveal.ActorUserId.ShouldBe(Guid.Parse(TestAuthHandler.TestUserId));
 		reveal.TenantId.ShouldBe(Guid.Parse(TestAuthHandler.TestTenantId));

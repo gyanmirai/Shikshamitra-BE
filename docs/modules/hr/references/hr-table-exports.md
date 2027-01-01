@@ -17,7 +17,10 @@ The frontend keeps Minimals and attendance register presentation contracts in it
 ## Actors and preconditions
 
 An authenticated tenant user needs the exact owning screen View permission, actor access and current UserScope.
-No separate Reports Export grant is required.
+Complete table exports also require `HR.Reports.Export`. A user with the source permission alone can still read authorized rows.
+The API checks access at submission, status, cancellation and download. Workers check the owner before capture and recheck the export grant before marking a file ready.
+A successful file opening records `report_file_released` with the school, actor, run, source, format and row count. The event records release to the response, not confirmation that the transfer finished.
+Before rollout, review payroll, HR and school roles individually. Verify an authorized download, revoke Export, then confirm that the same file is denied and the source view still works.
 Reports View remains required for generated report history and captured report rows.
 Build remains required to capture an unsaved designer definition.
 Private exports and generated results belong to their creator.

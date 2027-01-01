@@ -62,6 +62,11 @@ public class HrReportExportBackgroundJob(
 					return;
 				}
 
+				using (var verify = unitOfWorkManager.Begin(requiresNew: true, isTransactional: false))
+				{
+					await access.EnsureExportAsync(generationContext.UserId);
+					await verify.CompleteAsync();
+				}
 				await using var stream = new MemoryStream(bytes);
 				await blobContainer.SaveAsync(blobName, stream, overrideExisting: true);
 				var exportedRowCount = format == HrReportFormat.Pdf
@@ -107,6 +112,7 @@ public class HrReportExportBackgroundJob(
 	{
 		using var uow = unitOfWorkManager.Begin(requiresNew: true, isTransactional: false);
 		if (context.Request.DataSource is not ("payroll_register" or "payroll_statement")) throw new Volo.Abp.Authorization.AbpAuthorizationException();
+		await access.EnsureExportAsync(context.UserId);
 		await access.EnsureAsync(context.Request.DataSource, context.UserId);
 		var report = await reportGenerator.GenerateExportAsync(
 			context.Request,

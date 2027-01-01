@@ -80,6 +80,8 @@ Text comparisons, derived strings, formatted times/hours, identity JSON selectio
 
 Base route: `/api/app/institute-setup-report`. `InstituteReportController` delegates to `IInstituteReportAppService`; application methods enforce access for direct calls too.
 
+`POST /api/app/institute-setup-report/exports/{jobId}/revoke` disables future downloads of a completed, unexpired file. The signed-in owner must be active in the same school and have report View, Add and source permissions. The action does not read the file or require access to the previous division. A successful request and a repeat return 204. Other users receive 403. Pending, failed or expired files cannot be newly revoked. A revoked file stays unavailable after previous division grants return. Normal expiry and school holds still govern the stored copy. Files already delivered to a device require separate containment.
+
 | Method / suffix | Purpose | Report permission |
 | --- | --- | --- |
 | GET `options` | Permitted catalogue and scoped filter choices | View |

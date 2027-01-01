@@ -124,7 +124,8 @@ public class StudentRecordReportAppService(IRepository<StudentRecordReportJob, G
 			.ThenBy(job => job.Id).Skip(input.SkipCount).Take(Math.Clamp(input.MaxResultCount, 1, 100)));
 		var result = new List<StudentRecordReportJobDto>(rows.Count);
 		var authorityHashes = new Dictionary<string, string?>();
-		foreach (var row in rows) result.Add(await MapAsync(row, authorityHashes, now));
+		var canExport = await authority.CanExportAsync();
+		foreach (var row in rows) result.Add(await MapAsync(row, authorityHashes, now, canExport));
 		return new(count, result);
 	}
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.Records_Reports.Add)]
@@ -132,8 +133,10 @@ public class StudentRecordReportAppService(IRepository<StudentRecordReportJob, G
 	{
 		var job = await GetOwnedAsync(id); job.Cancel(); await jobs.UpdateAsync(job, autoSave: true); return await MapAsync(job);
 	}
+	[Authorize(ShikshaMitraSubmodulePermissions.Students.Records_Reports.Add)]
 	public async Task<StudentPhotoDownloadDto> DownloadAsync(Guid id)
 	{
+		if (!await authority.CanExportAsync()) throw new Volo.Abp.Authorization.AbpAuthorizationException();
 		var job = await GetOwnedAsync(id);
 		if (job.Status != "Completed" || job.ExpiresAt <= DateTimeOffset.UtcNow || job.BlobName == null) throw new BusinessException("Students:Records:ReportNotReady");
 		if (job.AuthorityHash != await authority.CaptureAsync(job.ReportType)) throw new BusinessException("Students:Records:ReportAuthorityChanged");
@@ -141,7 +144,9 @@ public class StudentRecordReportAppService(IRepository<StudentRecordReportJob, G
 		if (StudentListReportExportScopeGuard.IsNamedList(request))
 			await LazyServiceProvider.LazyGetRequiredService<StudentListReportExportScopeGuard>().EnsureDownloadAsync(request, job.BlobName);
 		var format = StudentRecordReportFormats.Resolve(job.ReportType, request.Format);
-		return new() { Content = await blobs.GetAllBytesAsync(job.BlobName), ContentType = StudentRecordReportFormats.ContentType(format),
+		var content = await blobs.GetAllBytesAsync(job.BlobName);
+		await LazyServiceProvider.LazyGetRequiredService<StudentReportExportAudit>().ReleasedAsync(job, format == StudentRecordReportFormats.Pdf);
+		return new() { Content = content, ContentType = StudentRecordReportFormats.ContentType(format),
 			FileName = FileName(job, format) };
 	}
 	private async Task<StudentRecordReportJob> GetOwnedAsync(Guid id)
@@ -152,11 +157,11 @@ public class StudentRecordReportAppService(IRepository<StudentRecordReportJob, G
 			!x.ReportType.StartsWith(TransportReportWorkspaceConstants.JobPrefix));
 	}
 	private async Task<StudentRecordReportJobDto> MapAsync(StudentRecordReportJob job,
-		Dictionary<string, string?>? authorityHashes = null, DateTimeOffset? asOf = null)
+		Dictionary<string, string?>? authorityHashes = null, DateTimeOffset? asOf = null, bool canExport = true)
 	{
 		var expired = job.ExpiresAt <= (asOf ?? DateTimeOffset.UtcNow);
 		var canDownload = false;
-		if (job.Status == "Completed" && !expired)
+		if (canExport && job.Status == "Completed" && !expired)
 		{
 			if (authorityHashes == null || !authorityHashes.TryGetValue(job.ReportType, out var currentHash))
 			{

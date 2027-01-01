@@ -96,8 +96,12 @@ public partial class HrReportingWorkspaceAppService(
 		return await QueueAsync(template.Name, template.Id, template.Revision, template.Definition, input.Parameters);
 	}
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Reports.Build)]
-	public Task<HrReportRunDto> CapturePreviewAsync(HrReportDesignerPreviewDto input) =>
-		QueueAsync("Report preview", "preview-export", 0, input.Definition, input.Parameters);
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.Reports.Export)]
+	public async Task<HrReportRunDto> CapturePreviewAsync(HrReportDesignerPreviewDto input)
+	{
+		await access.EnsureExportAsync(UserId());
+		return await QueueAsync("Report preview", "preview-export", 0, input.Definition, input.Parameters);
+	}
 	private async Task<HrReportRunDto> QueueAsync(string name, string templateId, int revision, HrReportDesignDto definition, HrReportParametersDto parameters)
 	{
 		await access.EnsureDesignAsync(definition, UserId());
@@ -139,16 +143,20 @@ public partial class HrReportingWorkspaceAppService(
 		if (p.FromDate.HasValue) p.Period = "custom";
 		return await QueueAsync(template.Name, template.Id, template.Revision, template.Definition, p);
 	}
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.Reports.Export)]
 	public async Task CreateExportAsync(Guid id, string format)
 	{
+		await access.EnsureExportAsync(UserId());
 		var run = await AuthorizedAsync(id); EnsureReady(run); EnsureFormat(format);
 		if ((format == "excel" && run.ExcelReady) || (format == "pdf" && run.PdfReady)) return;
 		if (!run.QueueExport(format, Clock.Now)) return;
 		await admission.EnqueueAsync(run.TenantId);
 		await runs.UpdateAsync(run, true);
 	}
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.Reports.Export)]
 	public async Task<HrReportFile> DownloadAsync(Guid id, string format)
 	{
+		await access.EnsureExportAsync(UserId());
 		var run = await AuthorizedAsync(id); EnsureReady(run); EnsureFormat(format);
 		if (!(format == "excel" ? run.ExcelReady : run.PdfReady)) throw new BusinessException(HRErrorCodes.ReportExportNotReady);
 		return await files.OpenAsync(run, format,

@@ -287,6 +287,9 @@ public class ShikshaMitraApiTestFactory : WebApplicationFactory<Program>
 		await userScopeService.InvalidateUserScopeCacheAsync(testUserId);
 	}
 
+	// Most API fixtures use synthetic principals without persisted logins or second factors.
+	protected virtual bool RequirePrivilegedMfa => false;
+
 	protected override void ConfigureWebHost(IWebHostBuilder builder)
 	{
 		HrTestKeys.Initialize();
@@ -296,6 +299,7 @@ public class ShikshaMitraApiTestFactory : WebApplicationFactory<Program>
 			configuration.AddInMemoryCollection(new Dictionary<string, string?>
 			{
 				["DevAutoAuth:Enabled"] = "false",
+				["Security:RequirePrivilegedMfa"] = RequirePrivilegedMfa.ToString(),
 				// Factories own their schema. The staging migration worker would race test requests.
 				["DatabaseMigrations:RunOnStartup"] = "false",
 				["ShikshaMitra:Seeders:HR:SeedSampleApprovedLeaves"] = "false"

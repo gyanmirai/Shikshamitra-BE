@@ -56,9 +56,9 @@ A school chooses one [approval workflow](workflows.md#payroll-approval-and-secti
 
 | Workflow | Review and issuance |
 |---|---|
-| Direct finalization (default) | Authorized HR staff lock reviewed rows. |
-| Section review | Section heads can check staff assigned to their role and school section before HR locks payroll. |
-| Principal approval | A designated approver finalizes a submitted batch, subject to the school’s explicit self-finalization option. |
+| Direct finalization (default) | Another authorized person must lock the rows reviewed by HR. |
+| Section review | Section heads can check staff assigned to their role and school section before HR locks payroll. The finalizer must be different from each payroll row reviewer. |
+| Principal approval | A designated approver other than the submitter finalizes each payroll batch. |
 | Section review and principal approval | Applicable sections review in parallel before a single independent approver can issue the consolidated submission. |
 
 Section review alone never issues payslips.

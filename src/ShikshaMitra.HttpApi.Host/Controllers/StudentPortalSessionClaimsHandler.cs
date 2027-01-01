@@ -16,6 +16,8 @@ public sealed class StudentPortalSessionClaimsHandler(StudentAppAccessEnforcemen
 	public async Task HandleAsync(AbpOpenIddictClaimsPrincipalHandlerContext context)
 	{
 		var principal = context.Principal;
+		if (context.OpenIddictRequest.IsRefreshTokenGrantType())
+			Middleware.MfaSessionProof.IncludeInAccessToken(principal);
 		var revision = principal.FindFirst(StudentAppAccessEnforcement.SessionClaim)?.Value;
 		// An authorization request creates a new code. An exchange must carry the revision
 		// from its authenticated code or refresh token and must never pick up the current one here.

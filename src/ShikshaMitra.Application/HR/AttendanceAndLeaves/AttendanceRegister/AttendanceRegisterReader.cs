@@ -17,7 +17,7 @@ using static ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegisterProjection;
 namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
 public partial class AttendanceRegisterReader(
-	HrUserScopeAccessService hrScopeAccessService,
+	Lazy<HrUserScopeAccessService> hrScopeAccessService,
 	AttendanceLockReader lockReader,
 	AttendanceRegisterRowReader rowReader,
 	Lazy<AttendanceRegisterTimingReader> timingReader,
@@ -82,13 +82,13 @@ public partial class AttendanceRegisterReader(
 			filters.IsEnabled<IMultiTenant>() && filters.IsEnabled<ISoftDelete>() &&
 			await assignments.HasActiveTenantWideAssignmentAsync(uid.Value, cancellation.Token)
 			? new UserScopeContext { UserId = uid.Value, TenantId = school, HasWildcardAcademicYear = true }
-			: await hrScopeAccessService.GetUserScopeAsync(uid.Value);
+			: await hrScopeAccessService.Value.GetUserScopeAsync(uid.Value);
 		if (HrUserScopeAccess.HasHrWideAccess(scope))
 		{
 			return scope;
 		}
 
-		hrScopeAccessService.EnsureHasConcreteHrAccess(scope, nameof(EnsureCanUseRegisterAsync));
+		hrScopeAccessService.Value.EnsureHasConcreteHrAccess(scope, nameof(EnsureCanUseRegisterAsync));
 		return scope;
 	}
 
@@ -129,7 +129,7 @@ public partial class AttendanceRegisterReader(
 
 	private async Task EnsureStageInScopeAsync(UserScopeContext scope, Guid? stageId)
 	{
-		await hrScopeAccessService.EnsureCanAccessEmployeeStageAsync(
+		await hrScopeAccessService.Value.EnsureCanAccessEmployeeStageAsync(
 			scope,
 			stageId,
 			nameof(EnsureStageInScopeAsync));

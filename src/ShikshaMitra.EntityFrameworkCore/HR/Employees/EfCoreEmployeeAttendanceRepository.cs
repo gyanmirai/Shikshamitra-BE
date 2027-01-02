@@ -26,6 +26,13 @@ public class EfCoreEmployeeAttendanceRepository(
 {
 	private const int PostgreSqlInsertBatchSize = 500;
 
+	// Use the register unit's model and global filters for both projections and any remark subquery.
+	public async Task<(IQueryable<Employee> Employees, IQueryable<EmployeeOrganizationAssignment> Assignments)> GetRegisterRosterAsync()
+	{
+		var db = await GetDbContextAsync();
+		return (db.Set<Employee>().AsTracking(), db.Set<EmployeeOrganizationAssignment>().AsTracking());
+	}
+
 	public override async Task<List<EmployeeAttendance>> GetListAsync(
 		Expression<Func<EmployeeAttendance, bool>> predicate,
 		bool includeDetails = false,

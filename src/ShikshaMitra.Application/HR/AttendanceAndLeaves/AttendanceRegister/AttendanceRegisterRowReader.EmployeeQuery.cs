@@ -20,7 +20,13 @@ public partial class AttendanceRegisterRowReader
 		DateOnly endDate,
 		UserScopeContext scope)
 	{
-		var employees = await LoadFilteredEmployeesAsync(input, startDate, endDate, scope, input.AcademicYearId);
+		// Use the same visible parent chain for a school-wide summary and its employee expansion.
+		// Keep the assignment order and apply the year when selecting display IDs.
+		var displayYear = input is GetGroupedAttendanceRegisterInput { EducationMediumStageId: null } grouped
+			&& (!grouped.IncludeDays || grouped.EmployeeId.HasValue)
+			&& HrUserScopeAccess.HasHrWideAccess(scope) ? input.AcademicYearId : null;
+		var roster = displayYear.HasValue ? await employeeAttendanceRepository.GetRegisterRosterAsync() : default;
+		var employees = await LoadFilteredEmployeesAsync(input, startDate, endDate, scope, input.AcademicYearId, roster.Employees);
 		if (employees.Count == 0 && ShouldRetryExplicitEmployeeWithoutAcademicYear(input))
 		{
 			employees = await LoadFilteredEmployeesAsync(input, startDate, endDate, scope, academicYearId: null);
@@ -32,13 +38,10 @@ public partial class AttendanceRegisterRowReader
 		}
 
 		var employeeIds = employees.Select(x => x.EmployeeId).ToList();
-		// Use the same visible parent chain for a school-wide summary and its employee expansion.
-		// Keep the assignment order and apply the year when selecting display IDs.
-		var displayYear = input is GetGroupedAttendanceRegisterInput { EducationMediumStageId: null } grouped
-			&& (!grouped.IncludeDays || grouped.EmployeeId.HasValue)
-			&& HrUserScopeAccess.HasHrWideAccess(scope) ? input.AcademicYearId : null;
-		var stageLookup = await hrEmployeeScopeQueryService.BuildEmployeeStageLookupAsync(
-			employeeIds, displayYear.HasValue ? null : input.AcademicYearId);
+		var stageLookup = displayYear.HasValue
+			? HrEmployeeScopeQueryService.ToStageLookup(await asyncExecuter.ToListAsync(
+				HrEmployeeScopeQueryService.StageRows(roster.Assignments, employeeIds)))
+			: await hrEmployeeScopeQueryService.Value.BuildEmployeeStageLookupAsync(employeeIds, input.AcademicYearId);
 		Dictionary<Guid, string>? yearStageNames = null;
 		HashSet<Guid> displayStageIds;
 		if (input.EducationMediumStageId is Guid requestedStage)
@@ -54,7 +57,7 @@ public partial class AttendanceRegisterRowReader
 				displayStageIds = yearStageNames.Keys.ToHashSet();
 			}
 			else
-				displayStageIds = await hrEmployeeScopeQueryService.ResolveAccessibleDisplayStagesAsync(assignedIds, scope);
+				displayStageIds = await hrEmployeeScopeQueryService.Value.ResolveAccessibleDisplayStagesAsync(assignedIds, scope);
 		}
 		if (input.EducationMediumStageIds.Count > 0)
 		{
@@ -82,20 +85,23 @@ public partial class AttendanceRegisterRowReader
 		DateOnly startDate,
 		DateOnly endDate,
 		UserScopeContext scope,
-		Guid? academicYearId)
+		Guid? academicYearId,
+		IQueryable<Employee>? schoolEmployees = null)
 	{
-		var employeeQuery = await hrEmployeeScopeQueryService.BuildScopedEmployeeQueryAsync(
-			scope,
-			new HrEmployeeScopeOptions
-			{
-				AcademicYearId = academicYearId,
-				EducationMediumStageId = input.EducationMediumStageId,
-				ActiveOnOrAfter = startDate,
-				JoinedOnOrBefore = endDate,
-				TreatNullStatusAsActive = true,
-				IncludeUnassignedEmployeesWhenAcademicYearScoped =
-					academicYearId.HasValue && !input.EducationMediumStageId.HasValue
-			});
+		var options = new HrEmployeeScopeOptions
+		{
+			AcademicYearId = academicYearId,
+			EducationMediumStageId = input.EducationMediumStageId,
+			ActiveOnOrAfter = startDate,
+			JoinedOnOrBefore = endDate,
+			TreatNullStatusAsActive = true,
+			IncludeUnassignedEmployeesWhenAcademicYearScoped =
+				academicYearId.HasValue && !input.EducationMediumStageId.HasValue
+		};
+		// The validated school-wide roster includes unassigned staff. The year only filters display stages.
+		var employeeQuery = schoolEmployees != null
+			? HrEmployeeScopedQueryBuilder.ApplyLifecycleFilter(schoolEmployees, options)
+			: await hrEmployeeScopeQueryService.Value.BuildScopedEmployeeQueryAsync(scope, options);
 
 		if (input.EmployeeId is Guid employeeId)
 		{

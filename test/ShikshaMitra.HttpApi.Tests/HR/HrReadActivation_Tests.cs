@@ -65,6 +65,8 @@ public class HrReadActivation_Tests(ShikshaMitraApiTestFactory factory)
 	[InlineData(typeof(IHRDashboardAppService), typeof(IRepository<WorkCalendarPolicy, Guid>))]
 	[InlineData(typeof(IHRDashboardAppService), typeof(IRepository<EmployeeApplication, Guid>))]
 	[InlineData(typeof(IAttendanceRegisterAppService), typeof(IRepository<EducationMediumStage, Guid>))]
+	[InlineData(typeof(IAttendanceRegisterAppService), typeof(HrUserScopeAccessService))]
+	[InlineData(typeof(IAttendanceRegisterAppService), typeof(HrEmployeeScopeQueryService))]
 	[InlineData(typeof(ITakeAttendanceAppService), typeof(TakeAttendanceSaveWorkflow))]
 	[InlineData(typeof(ITakeAttendanceAppService), typeof(HrPolicyResolver))]
 	[InlineData(typeof(Setup.IHrSetupReadinessAppService), typeof(Setup.HrSetupPolicyReadinessReader))]

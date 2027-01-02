@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using ShikshaMitra.EntityFrameworkCore;
+using ShikshaMitra.Groups;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Policies;
 using ShikshaMitra.TenantSettings.AcademicYears;
@@ -18,14 +19,56 @@ public class EfCoreAttendanceRegisterPolicyReader(
 	IDbContextProvider<ShikshaMitraDbContext> contexts,
 	ICancellationTokenProvider cancellation) : IAttendanceRegisterPolicyReader, ITransientDependency, IUnitOfWorkEnabled
 {
-	public async Task<(AttendancePolicy Policy, WorkCalendarPolicy Calendar)?> TryReadUniformAsync(Guid employeeId, DateOnly start, DateOnly end)
+	public async Task<AttendanceRegisterPolicies?> TryReadAsync(Guid employeeId, DateOnly start, DateOnly end, bool sharedHolidays)
 	{
 		var db = await contexts.GetDbContextAsync();
 		// Count defaults before rejecting a missing or inactive calendar.
 		var rows = await Candidates(db, employeeId, start, end).ToListAsync(cancellation.Token);
-		if (rows is not [{ DifferentAssignment: false, Calendar: { Status: HrPolicyStatus.Active } work } row] ||
+		if (rows is not [{ Calendar: { Status: HrPolicyStatus.Active } work } row] ||
 			work.AcademicYearId != row.Policy.AcademicYearId) return null;
-		return (row.Policy, work);
+		var regular = new AttendanceRegisterRule(row.Policy, work);
+		if (!row.DifferentAssignment) return new(regular);
+		if (!sharedHolidays) return null;
+
+		// Include assignments back to the default. A direct assignment always beats a group.
+		var year = row.Policy.AcademicYearId;
+		var first = start.ToDateTime(TimeOnly.MinValue);
+		var through = PayrollRunRules.GetPayrollPolicyResolutionDate(end.Year, end.Month);
+		var employeeKey = employeeId.ToString("D");
+		var assignments = await db.Set<HrPolicyAssignment>().AsNoTracking()
+			.Where(a => a.AcademicYearId == year && a.IsActive && a.EffectiveFrom <= through &&
+				(!a.EffectiveTo.HasValue || a.EffectiveTo >= first) &&
+				(a.TargetType == HrPolicyAssignmentTargetType.Group ||
+					a.TargetType == HrPolicyAssignmentTargetType.Employee && a.TargetKey == employeeKey))
+			.ToListAsync(cancellation.Token);
+		var policyIds = assignments.Select(a => a.AttendancePolicyId).Where(id => id != regular.Policy.Id).Distinct().ToArray();
+		var alternatives =
+			from policy in db.Set<AttendancePolicy>().AsNoTracking()
+			where policy.AcademicYearId == year && policy.Status == HrPolicyStatus.Active && Enumerable.Contains(policyIds, policy.Id)
+			join calendar in db.Set<WorkCalendarPolicy>() on policy.WorkCalendarPolicyId equals calendar.Id
+			where calendar.AcademicYearId == year && calendar.Status == HrPolicyStatus.Active
+			select new AttendanceRegisterRule(policy, calendar);
+		var rules = await alternatives.ToDictionaryAsync(rule => rule.Policy.Id, cancellation.Token);
+		// Preserve per-day errors and school holiday fallback when a reference is missing or inactive.
+		if (rules.Count != policyIds.Length) return null;
+		rules.Add(regular.Policy.Id, regular);
+
+		var groupIds = assignments.Where(a => a.TargetType == HrPolicyAssignmentTargetType.Group)
+			.Select(a => Guid.TryParse(a.TargetKey, out var id) ? id : Guid.Empty).Distinct().ToArray();
+		if (groupIds.Length == 0) return new(regular, new(assignments, rules, [], []));
+		// At most one member per group is joined with its employee rules. No student or peer records.
+		var groups = await db.Set<Group>().AsNoTracking().AsSingleQuery()
+			.Where(g => g.AcademicYearId == year && Enumerable.Contains(groupIds, g.Id))
+			.Include(g => g.EmployeeRules.Where(r => r.SelectionType == GroupSelectionType.RuleBased))
+			.Include(g => g.Members.Where(m => m.MemberType == GroupMemberType.Employee && m.MemberId == employeeId))
+			.ToListAsync(cancellation.Token);
+		// Roll current membership backwards, including later changes and groups since removed.
+		var changes = await db.Set<HrPolicyGroupChange>().AsNoTracking()
+			.Where(c => c.TenantId == row.Policy.TenantId && c.AcademicYearId == year &&
+				c.EmployeeId == employeeId && c.EffectiveFrom > start &&
+				Enumerable.Contains(groupIds, c.GroupId))
+			.ToListAsync(cancellation.Token);
+		return new(regular, new(assignments, rules, groups, changes));
 	}
 
 	public static ValueTask PreparePlanAsync(ShikshaMitraDbContext db, Guid employeeId, DateOnly start, DateOnly end,

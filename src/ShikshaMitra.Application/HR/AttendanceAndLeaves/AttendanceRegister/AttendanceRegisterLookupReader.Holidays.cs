@@ -54,7 +54,7 @@ public partial class AttendanceRegisterLookupReader
 			bool includeWeeklyOffs, bool summaryOnly, ReportCalendar? report, AttendanceSummaryCalendar? common = null,
 			bool expansion = false) =>
 		BuildCalendarAsync(roster.Select(person => person.Id), dates, includeWeeklyOffs, summaryOnly, report,
-			summaryOnly ? roster : null, common, expansion);
+			summaryOnly || common != null ? roster : null, common, expansion);
 
 	private async Task<(Dictionary<(Guid, DateOnly), RegisterCalendarDay> Days, AttendanceCaptureMode? SharedMode)>
 		BuildCalendarAsync(IEnumerable<Guid> employeeIds, IEnumerable<DateOnly> dates, bool includeWeeklyOffs,
@@ -84,17 +84,24 @@ public partial class AttendanceRegisterLookupReader
 		// a holiday here. Still prove the employee's attendance rules through month end.
 		var ordinary = expansion && report == null && !includeWeeklyOffs && candidates?.Possible.Count == 0;
 		if ((common != null || ordinary) && distinctEmployeeIds is [var employee] &&
-			await services.LazyGetRequiredService<IAttendanceRegisterPolicyReader>().TryReadUniformAsync(employee, start, end) is { } uniform)
+			await services.LazyGetRequiredService<IAttendanceRegisterPolicyReader>()
+				.TryReadAsync(employee, start, end, sharedHolidays: common != null) is { } rules)
 		{
-			var weeklyOffs = uniform.Calendar.GetCustomWeeklyOffs();
+			var year = rules.Default.Policy.AcademicYearId;
+			var index = rules.Dated == null ? null : BuildAssignmentIndex(roster![0], year, rules.Dated);
+			Dictionary<Guid, IReadOnlyList<int>> schedules = [];
 			foreach (var date in dateList)
 			{
+				var rule = index?.Select(employee, year, date) is { } assignment
+					? rules.Dated!.Rules[assignment.AttendancePolicyId] : rules.Default;
+				if (!schedules.TryGetValue(rule.Calendar.Id, out var weeklyOffs))
+					schedules.Add(rule.Calendar.Id, weeklyOffs = rule.Calendar.GetCustomWeeklyOffs());
 				var weeklyOff = ShikshaMitra.HR.Payroll.Services.PayrollMonthCalendar.IsWeeklyOff(
-					date.DayOfWeek, uniform.Calendar.WeeklyOffPattern, weeklyOffs);
+					date.DayOfWeek, rule.Calendar.WeeklyOffPattern, weeklyOffs);
 				var name = common?.Holidays.GetValueOrDefault(date);
-				result.Add((employee, date), new(name == null ? null : new HolidayInfo(name), uniform.Policy, weeklyOff, null));
+				result.Add((employee, date), new(name == null ? null : new HolidayInfo(name), rule.Policy, weeklyOff, null));
 			}
-			return (result, uniform.Policy.CaptureMode);
+			return (result, rules.Dated == null ? rules.Default.Policy.CaptureMode : null);
 		}
 
 		var calendars = Calendars;
@@ -168,5 +175,14 @@ public partial class AttendanceRegisterLookupReader
 				result.Add((employeeId, date), result[(firstId, date)]);
 		// Missing or invalid policies still require the normal capture fallback.
 		return (result, result[(firstId, dateList[0])].Policy?.CaptureMode);
+	}
+
+	private static AttendanceAssignmentIndex BuildAssignmentIndex(
+		IEmployeeGroupCandidate person, Guid year, AttendanceRegisterAssignments dated)
+	{
+		var current = dated.Groups.Where(group => HrPolicyGroupMembership.MatchesEmployee(group, person))
+			.Select(group => group.Id.ToString("D")).ToHashSet(StringComparer.OrdinalIgnoreCase);
+		var membership = new DatedPolicyMembership(current, dated.Changes);
+		return new(dated.Assignments, [], new() { [(person.Id, year)] = membership });
 	}
 }

@@ -69,6 +69,8 @@ The summary runs in a read-only unit of work with the same school and soft-delet
 Each request checks current access and resolves the authorized roster before computing totals or paging.
 For school-wide summaries and single-employee expansions without a single stage filter, the [register lookup](../../../src/ShikshaMitra.Application/HR/AttendanceAndLeaves/AttendanceRegister/AttendanceRegisterLookupReader.cs) checks assigned stages against the selected year through their visible medium and board in one directory query.
 The same query returns stage labels for those assignments so the page can display them without another lookup.
+Once live access and requested stages are verified, these year-scoped school-wide reads use the register context for employee and assignment projections.
+Restricted requests still use the HR scope query and its assignment filters.
 Staff without a matching stage remain eligible for the unfiltered roster, and a punch can supply a stage only if it still matches the live assignments and filters.
 After the summary model is selected, expanding a single employee reuses its read-only mappings for attendance, approved leave and dated shifts.
 With request phase diagnostics enabled, only a GET to the grouped register adds the [attendance intervals](../../../src/ShikshaMitra.Application/HR/AttendanceAndLeaves/AttendanceRegister/RegisterReadDiagnostics.cs) to Server-Timing.
@@ -83,7 +85,10 @@ The [detail policy reader](../../../src/ShikshaMitra.EntityFrameworkCore/HR/Atte
 It requires one covering year and one active default attendance policy with an active calendar in that year.
 The check includes every active group assignment and every direct assignment for the selected employee through payroll month end.
 When all those assignments use the default attendance policy ID, the register reads its weekly schedule and timing rules directly.
-A competing policy or ambiguous result keeps the dated employee and group resolution.
+With shared holidays and competing policies, the register uses the authorized roster entry to evaluate dated assignments.
+It reads the assigned groups' rule-based employee rules, the selected employee's membership and later membership changes, including changes after the register period.
+The same dated membership and assignment precedence used for capture select each day's policy and weekly schedule.
+Ambiguous defaults, invalid references or competing policies without shared holidays retain the full resolver.
 No policy or employee result is reused across requests.
 Whole-roster detail, detail before model selection, ungrouped requests and calls inside a transaction retain the regular context.
 The [register reader](../../../src/ShikshaMitra.Application/HR/AttendanceAndLeaves/AttendanceRegister/AttendanceRegisterReader.Grouped.cs) resolves the timing service only for detailed rows.

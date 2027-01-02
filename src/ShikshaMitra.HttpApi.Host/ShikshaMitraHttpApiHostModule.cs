@@ -200,7 +200,7 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 		services.AddTransient<UploadScanFilter>();
 		services.AddOptions<MvcOptions>().Configure<IHostEnvironment, IConfiguration>((options, env, settings) =>
 		{
-			if (!env.IsDevelopment() || settings.GetValue<bool>("UploadScanning:EnableInDevelopment"))
+			if (UploadScanFilter.IsRequired(env.EnvironmentName, settings))
 				options.Filters.AddService<UploadScanFilter>();
 		});
 

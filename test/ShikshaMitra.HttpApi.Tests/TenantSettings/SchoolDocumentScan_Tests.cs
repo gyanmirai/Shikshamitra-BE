@@ -11,6 +11,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
+using ShikshaMitra.Common.Middleware;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.TenantSettings.SchoolDocuments;
 using Shouldly;
@@ -21,6 +22,23 @@ namespace ShikshaMitra.TenantSettings;
 
 public sealed class SchoolDocumentScan_Tests(ScanTestFactory factory) : IClassFixture<ScanTestFactory>
 {
+	[Theory]
+	[InlineData("Staging", null, false, true)]
+	[InlineData("Staging", "false", false, true)]
+	[InlineData("Staging", "true", false, false)]
+	[InlineData("Production", "true", false, true)]
+	[InlineData("Test", "true", false, true)]
+	[InlineData("Development", "true", true, true)]
+	[InlineData("Development", null, false, false)]
+	public void Only_staging_can_pause_required_scans(string environment, string? pause, bool enableDev, bool expected)
+	{
+		var settings = new ConfigurationBuilder().AddInMemoryCollection([
+			new("UploadScanning:PauseInStaging", pause),
+			new("UploadScanning:EnableInDevelopment", enableDev.ToString())
+		]).Build();
+		UploadScanFilter.IsRequired(environment, settings).ShouldBe(expected);
+	}
+
 	private const string Route = "/api/institute-setup/school-documents";
 
 	[Theory]

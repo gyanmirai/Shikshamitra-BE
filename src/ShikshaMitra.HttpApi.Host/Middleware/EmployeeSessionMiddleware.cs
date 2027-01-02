@@ -46,7 +46,10 @@ public sealed class EmployeeSessionMiddleware(IDbContextProvider<AccessReadDbCon
 			return await db.IsDisabledAsync(id, school, context.RequestAborted)
 				? StatusCodes.Status401Unauthorized : StatusCodes.Status200OK;
 
-		var state = await db.GetLoginStateAsync(id, school, context.RequestAborted);
+		// The claim only selects a query. Verify both proofs against the current account below.
+		var state = MfaSessionProof.IsPresent(context.User)
+			? await db.GetEnrolledOrCurrentLoginStateAsync(id, school, context.RequestAborted)
+			: await db.GetLoginStateAsync(id, school, context.RequestAborted);
 		if (state is not { Active: true }) return StatusCodes.Status401Unauthorized;
 		if (hasSessionProof && !sessions.IsVerified(context.User, id, school, state.Stamp))
 			return StatusCodes.Status401Unauthorized;

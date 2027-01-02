@@ -135,8 +135,10 @@ public class PayrollPolicy : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	public int? GetManualDaysForMonth(int year, int month) =>
 		GetManualMonthDays().FirstOrDefault(x => x.Year == year && x.Month == month)?.ManualDays ?? ManualDays;
 
-	public IReadOnlyList<PayrollHolidayOverride> GetHolidayOverrides() =>
-		DeserializeList<PayrollHolidayOverride>(HolidayOverridesJson);
+	public IReadOnlyList<PayrollHolidayOverride> GetHolidayOverrides() => ReadHolidayOverrides(HolidayOverridesJson);
+
+	public static IReadOnlyList<PayrollHolidayOverride> ReadHolidayOverrides(string? json) =>
+		DeserializeList<PayrollHolidayOverride>(json);
 
 	public IReadOnlyList<PayrollLockedMonthSetting> GetLockedMonthSettings() =>
 		DeserializeList<PayrollLockedMonthSetting>(LockedMonthSettingsJson);
@@ -196,13 +198,8 @@ public class PayrollPolicy : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	private static string? SerializeOrNull<T>(IReadOnlyList<T>? values) =>
 		values is null || values.Count == 0 ? null : JsonSerializer.Serialize(values);
 
-	private static IReadOnlyList<T> DeserializeList<T>(string? json)
-	{
-		if (string.IsNullOrWhiteSpace(json))
-		{
-			return Array.Empty<T>();
-		}
-
-		return JsonSerializer.Deserialize<List<T>>(json) ?? (IReadOnlyList<T>)Array.Empty<T>();
-	}
+	private static IReadOnlyList<T> DeserializeList<T>(string? json) =>
+		string.IsNullOrWhiteSpace(json)
+			? Array.Empty<T>()
+			: JsonSerializer.Deserialize<List<T>>(json) ?? (IReadOnlyList<T>)Array.Empty<T>();
 }

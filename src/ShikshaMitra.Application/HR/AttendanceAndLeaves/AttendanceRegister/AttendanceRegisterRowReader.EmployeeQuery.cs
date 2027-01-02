@@ -14,7 +14,7 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
 public partial class AttendanceRegisterRowReader
 {
-	private async Task<List<EmployeeProjection>> BuildFilteredEmployeesAsync(
+	private async Task<(List<EmployeeProjection> Employees, Dictionary<Guid, string>? YearStageNames)> BuildFilteredEmployeesAsync(
 		GetAttendanceRegisterInput input,
 		DateOnly startDate,
 		DateOnly endDate,
@@ -28,7 +28,7 @@ public partial class AttendanceRegisterRowReader
 
 		if (employees.Count == 0)
 		{
-			return employees;
+			return (employees, null);
 		}
 
 		var employeeIds = employees.Select(x => x.EmployeeId).ToList();
@@ -39,15 +39,22 @@ public partial class AttendanceRegisterRowReader
 			&& HrUserScopeAccess.HasHrWideAccess(scope) ? input.AcademicYearId : null;
 		var stageLookup = await hrEmployeeScopeQueryService.BuildEmployeeStageLookupAsync(
 			employeeIds, displayYear.HasValue ? null : input.AcademicYearId);
+		Dictionary<Guid, string>? yearStageNames = null;
 		HashSet<Guid> displayStageIds;
 		if (input.EducationMediumStageId is Guid requestedStage)
 			displayStageIds = [requestedStage];
 		else
 		{
 			var assignedIds = stageLookup.Values.SelectMany(stages => stages).Distinct().ToList();
-			displayStageIds = displayYear is Guid year
-				? await Lookups.GetYearStageIdsAsync(assignedIds, year)
-				: await hrEmployeeScopeQueryService.ResolveAccessibleDisplayStagesAsync(assignedIds, scope);
+			if (displayYear is Guid year)
+			{
+				// This request already needs the visible stages. Read labels with their IDs
+				// so mapping the page needs no second stage query.
+				yearStageNames = await Lookups.GetYearStagesAsync(assignedIds, year);
+				displayStageIds = yearStageNames.Keys.ToHashSet();
+			}
+			else
+				displayStageIds = await hrEmployeeScopeQueryService.ResolveAccessibleDisplayStagesAsync(assignedIds, scope);
 		}
 		if (input.EducationMediumStageIds.Count > 0)
 		{
@@ -65,9 +72,9 @@ public partial class AttendanceRegisterRowReader
 				stages.Select(stageId => (Guid?) stageId).FirstOrDefault();
 		}
 
-		return input.EducationMediumStageIds.Count == 0
-			? employees
-			: employees.Where(x => x.AssignedStageIds.Count > 0).ToList();
+		if (input.EducationMediumStageIds.Count > 0)
+			employees = employees.Where(x => x.AssignedStageIds.Count > 0).ToList();
+		return (employees, yearStageNames);
 	}
 
 	private async Task<List<EmployeeProjection>> LoadFilteredEmployeesAsync(

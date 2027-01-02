@@ -66,9 +66,9 @@ public partial class AttendanceRegisterReader(
 	internal Task<Dictionary<(Guid EmployeeId, DateOnly Date), string>> BuildHolidayLookupAsync(
 		IEnumerable<(Guid EmployeeId, DateOnly Date)> staffDays) => rowReader.Lookups.BuildStaffHolidayLookupAsync(staffDays);
 
-	public Task<UserScopeContext> EnsureCanUseRegisterAsync() => EnsureCanUseRegisterAsync(summary: false);
+	public Task<UserScopeContext> EnsureCanUseRegisterAsync() => EnsureCanUseRegisterAsync(checkSchoolGrant: false);
 
-	private async Task<UserScopeContext> EnsureCanUseRegisterAsync(bool summary)
+	private async Task<UserScopeContext> EnsureCanUseRegisterAsync(bool checkSchoolGrant)
 	{
 		var uid = currentUser.Id;
 		if (!uid.HasValue)
@@ -77,8 +77,8 @@ public partial class AttendanceRegisterReader(
 		}
 
 		// A live, unrestricted assignment already covers every reporting descendant.
-		// Keep this proof local to the authorized summary, never as admin or shared scope.
-		var scope = summary && currentTenant.Id is Guid school && currentUser.TenantId == school &&
+		// Recheck on every authorized read. Never treat this as admin or shared scope.
+		var scope = checkSchoolGrant && currentTenant.Id is Guid school && currentUser.TenantId == school &&
 			filters.IsEnabled<IMultiTenant>() && filters.IsEnabled<ISoftDelete>() &&
 			await assignments.HasActiveTenantWideAssignmentAsync(uid.Value, cancellation.Token)
 			? new UserScopeContext { UserId = uid.Value, TenantId = school, HasWildcardAcademicYear = true }
@@ -109,10 +109,10 @@ public partial class AttendanceRegisterReader(
 	internal async Task<(DateOnly Start, DateOnly End, UserScopeContext Scope)> ValidateScopeAsync(GetAttendanceRegisterInput input)
 	{
 		var (startDate, endDate) = ParseDateRange(input.StartDate, input.EndDate);
-		// Reports also use grouped inputs, but only the register opens a summary read unit.
-		var summary = input is GetGroupedAttendanceRegisterInput { IncludeDays: false } &&
-			AttendanceSummaryRead.IsActive(units.Current);
-		var scope = await EnsureCanUseRegisterAsync(summary);
+		// Only the read-only register opens this unit for summaries and individual expansions.
+		var checkSchoolGrant = input is GetGroupedAttendanceRegisterInput grouped &&
+			(!grouped.IncludeDays || grouped.EmployeeId.HasValue) && AttendanceSummaryRead.IsActive(units.Current);
+		var scope = await EnsureCanUseRegisterAsync(checkSchoolGrant);
 		if (input.EducationMediumStageId.HasValue)
 		{
 			await EnsureStageInScopeAsync(scope, input.EducationMediumStageId);

@@ -120,6 +120,7 @@ public class AuthenticatedEntryApi_Tests(AuthenticatedEntryFactory factory)
 
 	[Theory]
 	[InlineData("session")]
+	[InlineData("admin-session")]
 	[InlineData("picker")]
 	[InlineData("years")]
 	public async Task Authenticated_school_entry_does_not_query_the_full_business_model(string route)
@@ -134,7 +135,18 @@ public class AuthenticatedEntryApi_Tests(AuthenticatedEntryFactory factory)
 			var db = await scope.ServiceProvider.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
 			connection = db.Database.GetDbConnection();
 			var name = $"entry-{userId:N}";
-			db.Add(new IdentityUser(userId, name, name + "@example.invalid", school));
+			var user = new IdentityUser(userId, name, name + "@example.invalid", school);
+			if (route == "admin-session")
+			{
+				var admin = await db.Set<IdentityRole>().SingleOrDefaultAsync(role => role.TenantId == school && role.Name == "admin");
+				if (admin == null)
+				{
+					admin = new IdentityRole(Guid.NewGuid(), "admin", school);
+					db.Add(admin);
+				}
+				user.AddRole(admin.Id);
+			}
+			db.Add(user);
 			await unit.CompleteAsync();
 		}
 
@@ -145,6 +157,14 @@ public class AuthenticatedEntryApi_Tests(AuthenticatedEntryFactory factory)
 		using var reads = new SelectCommandCapture(string.Empty, connection: connection) { OnModel = models.Enqueue };
 		switch (route)
 		{
+			case "admin-session":
+				var adminSession = await reader.GetFromJsonAsync<HostSessionContextDto>(
+					"/api/host/session-context?includePermissions=true", JsonOptions);
+				Assert.True(adminSession!.CanManageSetup);
+				Assert.Contains(adminSession.Permissions!, p => p.Name == IdentityPermissions.UserLookup.Default &&
+					!p.IsGranted && !p.GrantedByBuiltInAdmin);
+				Assert.DoesNotContain(reads.Commands, sql => sql.Contains("UserPermissionDenies", StringComparison.Ordinal));
+				break;
 			case "session":
 				var context = await reader.GetFromJsonAsync<HostSessionContextDto>(
 					"/api/host/session-context?includePermissions=true", JsonOptions);

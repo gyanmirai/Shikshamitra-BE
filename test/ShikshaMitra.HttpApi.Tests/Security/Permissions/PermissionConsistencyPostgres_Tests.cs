@@ -181,6 +181,9 @@ public class PermissionConsistencyPostgres_Tests
         state.ShouldNotBeNull();
         state.Privileged.ShouldBeTrue();
         factory.Queries.Count.ShouldBe(1);
+        // A stale proof for an unenrolled account cannot bypass current role grants.
+        (await access.GetEnrolledOrCurrentLoginStateAsync(id, school, default)).ShouldBe(state);
+        (await access.GetEnrolledOrCurrentLoginStateAsync(id, Guid.NewGuid(), default)).ShouldBeNull();
         (await access.GetLoginStateAsync(id, Guid.NewGuid(), default)).ShouldBeNull();
         await read.CompleteAsync();
     }

@@ -120,10 +120,12 @@ public class AttendanceSummaryAccess_Tests(EarlyRegisterFactory factory)
 		var models = new ConcurrentQueue<IModel>();
 		using (var reads = new SelectCommandCapture("AppEmployeeAttendances", connection: connection) { OnModel = models.Enqueue })
 		using (var hierarchy = new SelectCommandCapture("ReportingManagerId", connection: connection))
+		using (var grants = new SelectCommandCapture("UserScopeAssignments", connection: connection))
 		{
 			var detail = await client.GetFromJsonAsync<GroupedAttendanceRegisterResponse>(employeeUrl, JsonOptions);
 			Assert.Equal(JsonSerializer.Serialize(expansion, JsonOptions), JsonSerializer.Serialize(detail, JsonOptions));
-			Assert.NotEmpty(hierarchy.Commands);
+			Assert.Empty(hierarchy.Commands);
+			Assert.Single(grants.Commands);
 			Assert.NotEmpty(models);
 			Assert.All(models, model => Assert.Null(model.FindEntityType(typeof(HrReportRun))));
 		}
@@ -151,9 +153,11 @@ public class AttendanceSummaryAccess_Tests(EarlyRegisterFactory factory)
 		Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
 		Assert.Contains(HRErrorCodes.TakeAttendanceMediumStageOutOfScope, await denied.Content.ReadAsStringAsync());
 		Assert.NotEmpty(fallback.Commands);
+		fallback.Commands.Clear();
 		using var deniedDetail = await client.GetAsync($"{employeeUrl}&educationMediumStageIds[0]={Guid.NewGuid()}");
 		Assert.Equal(HttpStatusCode.Forbidden, deniedDetail.StatusCode);
 		Assert.Contains(HRErrorCodes.TakeAttendanceMediumStageOutOfScope, await deniedDetail.Content.ReadAsStringAsync());
+		Assert.NotEmpty(fallback.Commands);
 	}
 
 	[Fact]

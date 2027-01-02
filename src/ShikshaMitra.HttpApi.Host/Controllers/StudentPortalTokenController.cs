@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Configuration;
 using OpenIddict.Abstractions;
 using OpenIddict.Server.AspNetCore;
 using ShikshaMitra.Students.Portal;
@@ -22,6 +23,8 @@ public class StudentPortalTokenController : TokenController
 	private Guid? verifiedTemporaryUserId;
 	private StudentPortalLoginService PortalLogin => LazyServiceProvider.LazyGetRequiredService<StudentPortalLoginService>();
 	private TenantActivityChecker TenantActivity => LazyServiceProvider.LazyGetRequiredService<TenantActivityChecker>();
+	private bool AuthenticatorLoginPaused => LazyServiceProvider.LazyGetRequiredService<IConfiguration>()
+		.GetValue("Security:PauseAuthenticatorLogin", false);
 
 	protected override Task UpdateUserLastSignInTimeAsync(IdentityUser user) =>
 		LazyServiceProvider.LazyGetRequiredService<LastSignInWriter>().RecordAsync(user.Id, DateTimeOffset.UtcNow);
@@ -77,6 +80,17 @@ public class StudentPortalTokenController : TokenController
 		return result;
 	}
 
+	protected override Task<bool> IsTfaEnabledAsync(IdentityUser user)
+	{
+		var request = HttpContext.GetOpenIddictServerRequest();
+		if (AuthenticatorLoginPaused && request?.IsPasswordGrantType() == true &&
+			string.IsNullOrEmpty(request.GetParameter("TwoFactorProvider")?.ToString()) &&
+			string.IsNullOrEmpty(request.GetParameter("TwoFactorCode")?.ToString()) &&
+			string.IsNullOrEmpty(request.GetParameter("RecoveryCode")?.ToString()))
+			return Task.FromResult(false);
+		return base.IsTfaEnabledAsync(user);
+	}
+
 	protected override async Task<IActionResult> SetSuccessResultAsync(OpenIddictRequest request, IdentityUser user)
 	{
 		if (!await TenantActivity.IsActiveAsync(user.TenantId)) return DenyInactiveTenant();
@@ -119,7 +133,7 @@ public class StudentPortalTokenController : TokenController
 			var prior = await HttpContext.AuthenticateAsync(OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
 			if (prior.Principal == null || !LazyServiceProvider.LazyGetRequiredService<UserSessionProof>()
 				.IsVerified(prior.Principal, user.Id, user.TenantId, user.SecurityStamp)) return false;
-			if (user.TwoFactorEnabled && request?.IsRefreshTokenGrantType() == true &&
+			if (!AuthenticatorLoginPaused && user.TwoFactorEnabled && request?.IsRefreshTokenGrantType() == true &&
 				!LazyServiceProvider.LazyGetRequiredService<MfaSessionProof>()
 					.IsVerified(prior.Principal, user.Id, user.TenantId, user.SecurityStamp)) return false;
 		}

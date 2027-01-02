@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using Volo.Abp.Emailing;
@@ -88,6 +89,131 @@ public class PrivilegedMfaApi_Tests(PrivilegedMfaFactory factory)
 		Assert.Equal(kind == "ordinary" ? HttpStatusCode.OK : HttpStatusCode.Forbidden, response.StatusCode);
 		if (kind != "ordinary")
 			Assert.Equal("MFA_ENROLLMENT_REQUIRED", (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errorCode").GetString());
+	}
+
+	[Fact]
+	public async Task Pausing_authenticator_login_preserves_enrollment_and_reactivation_requires_proof()
+	{
+		const string setting = "Security:PauseAuthenticatorLogin";
+		var configuration = Factory.Services.GetRequiredService<IConfiguration>();
+		var previousSetting = configuration[setting];
+		var enrolledId = Guid.NewGuid();
+		var unenrolledId = Guid.NewGuid();
+		var password = $"New!9{Guid.NewGuid():N}";
+		var clientId = $"pause-{enrolledId:N}";
+		string key;
+		using (var scope = Factory.Services.CreateScope())
+		using (scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(School))
+		using (var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true))
+		{
+			var users = scope.ServiceProvider.GetRequiredService<IdentityUserManager>();
+			var db = await scope.ServiceProvider.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+			foreach (var id in new[] { enrolledId, unenrolledId })
+			{
+				var user = new IdentityUser(id, $"pause-{id:N}", $"{id:N}@example.invalid", School);
+				user.SetEmailConfirmed(true);
+				Assert.True((await users.CreateAsync(user, password)).Succeeded);
+				db.Add(new PermissionGrant(Guid.NewGuid(), "HR.Payroll.View", "U", id.ToString(), School));
+				if (id == enrolledId)
+				{
+					Assert.True((await users.ResetAuthenticatorKeyAsync(user)).Succeeded);
+					Assert.True((await users.SetTwoFactorEnabledAsync(user, true)).Succeeded);
+					Assert.Single((await users.GenerateNewTwoFactorRecoveryCodesAsync(user, 1))!);
+				}
+			}
+			key = (await users.GetAuthenticatorKeyAsync(await users.GetByIdAsync(enrolledId)))!;
+			await scope.ServiceProvider.GetRequiredService<IOpenIddictApplicationManager>().CreateAsync(new OpenIddictApplicationDescriptor
+			{
+				ClientId = clientId, ClientType = OpenIddictConstants.ClientTypes.Public,
+				Permissions = { OpenIddictConstants.Permissions.Endpoints.Token,
+					OpenIddictConstants.Permissions.GrantTypes.Password, OpenIddictConstants.Permissions.GrantTypes.RefreshToken,
+					OpenIddictConstants.Permissions.Scopes.Profile, OpenIddictConstants.Permissions.Scopes.Email,
+					OpenIddictConstants.Permissions.Prefixes.Scope + "ShikshaMitra" }
+			});
+			await unit.CompleteAsync();
+		}
+
+		using var login = CreateAnonymousClient();
+		login.BaseAddress = new Uri("https://localhost");
+		login.DefaultRequestHeaders.Add("__tenant", School.ToString());
+		using var api = Factory.CreateClient();
+		api.BaseAddress = login.BaseAddress;
+		api.DefaultRequestHeaders.Add("__tenant", School.ToString());
+		api.DefaultRequestHeaders.Add("X-Test-Real-Bearer", "true");
+		try
+		{
+			configuration[setting] = "false";
+			var challenge = await ExchangeAsync(Credentials(enrolledId), HttpStatusCode.BadRequest);
+			Assert.Equal("RequiresTwoFactor", challenge.GetProperty("error_description").GetString());
+			var unenrolled = await ExchangeAsync(Credentials(unenrolledId), HttpStatusCode.OK);
+			await ExpectContextAsync(unenrolled, HttpStatusCode.Forbidden);
+
+			configuration[setting] = "true";
+			await ExpectContextAsync(unenrolled, HttpStatusCode.OK);
+			var wrong = Credentials(enrolledId);
+			wrong["password"] = "incorrect";
+			await ExchangeAsync(wrong, HttpStatusCode.BadRequest);
+			var passwordOnly = await ExchangeAsync(Credentials(enrolledId), HttpStatusCode.OK);
+			await ExpectContextAsync(passwordOnly, HttpStatusCode.OK);
+			using (var support = await api.PostAsJsonAsync("/api/security/support-access/request", new { schoolId = School, caseId = Guid.NewGuid() }))
+				Assert.Equal(HttpStatusCode.Unauthorized, support.StatusCode);
+			var refreshed = await ExchangeAsync(Refresh(passwordOnly), HttpStatusCode.OK);
+			await ExpectContextAsync(refreshed, HttpStatusCode.OK);
+			var withCode = Credentials(enrolledId);
+			withCode["TwoFactorProvider"] = "Authenticator";
+			withCode["TwoFactorCode"] = "invalid";
+			await ExchangeAsync(withCode, HttpStatusCode.BadRequest);
+			withCode["TwoFactorCode"] = new Totp(Base32Encoding.ToBytes(key)).ComputeTotp();
+			var verified = await ExchangeAsync(withCode, HttpStatusCode.OK);
+
+			configuration[setting] = "false";
+			await ExpectContextAsync(refreshed, HttpStatusCode.Unauthorized);
+			await ExchangeAsync(Refresh(refreshed), HttpStatusCode.BadRequest);
+			await ExpectContextAsync(unenrolled, HttpStatusCode.Forbidden);
+			await ExpectContextAsync(verified, HttpStatusCode.OK);
+			await ExchangeAsync(Refresh(verified), HttpStatusCode.OK);
+			await ExchangeAsync(Credentials(enrolledId), HttpStatusCode.BadRequest);
+
+			using var scope = Factory.Services.CreateScope();
+			using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(School);
+			using var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			var users = scope.ServiceProvider.GetRequiredService<IdentityUserManager>();
+			var user = await users.GetByIdAsync(enrolledId);
+			Assert.True(await users.GetTwoFactorEnabledAsync(user));
+			Assert.Equal(key, await users.GetAuthenticatorKeyAsync(user));
+			Assert.Equal(1, await users.CountRecoveryCodesAsync(user));
+			await unit.CompleteAsync();
+		}
+		finally
+		{
+			configuration[setting] = previousSetting;
+		}
+
+		Dictionary<string, string> Credentials(Guid id) => new()
+		{
+			["grant_type"] = "password", ["client_id"] = clientId, ["username"] = $"pause-{id:N}",
+			["password"] = password, ["scope"] = "openid profile email offline_access ShikshaMitra"
+		};
+
+		Dictionary<string, string> Refresh(JsonElement grant) => new()
+		{
+			["grant_type"] = "refresh_token", ["client_id"] = clientId,
+			["refresh_token"] = grant.GetProperty("refresh_token").GetString()!
+		};
+
+		async Task<JsonElement> ExchangeAsync(Dictionary<string, string> grant, HttpStatusCode expected)
+		{
+			using var response = await login.PostAsync("/connect/token", new FormUrlEncodedContent(grant));
+			Assert.Equal(expected, response.StatusCode);
+			return await response.Content.ReadFromJsonAsync<JsonElement>();
+		}
+
+		async Task ExpectContextAsync(JsonElement grant, HttpStatusCode expected)
+		{
+			api.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", grant.GetProperty("access_token").GetString());
+			using var response = await api.GetAsync(Context);
+			Assert.Equal(expected, response.StatusCode);
+		}
 	}
 
 	[Fact]

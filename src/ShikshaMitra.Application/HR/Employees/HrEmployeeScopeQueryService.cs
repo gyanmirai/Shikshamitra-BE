@@ -70,12 +70,14 @@ public class HrEmployeeScopeQueryService(
 				.ToList();
 		}
 
-		return rows
-			.GroupBy(x => x.EmployeeId)
+		return ToStageLookup(rows);
+	}
+
+	internal static Dictionary<Guid, List<Guid>> ToStageLookup(IEnumerable<StageRow> rows) =>
+		rows.GroupBy(x => x.EmployeeId)
 			.ToDictionary(
 				x => x.Key,
 				x => x.Select(y => y.EducationMediumStageId).Distinct().ToList());
-	}
 
 	internal sealed record StageRow(Guid EmployeeId, Guid EducationMediumStageId);
 

@@ -14,6 +14,7 @@ using NSubstitute;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
+using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Reports;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Data;
@@ -56,10 +57,12 @@ public class AttendanceSummaryAccess_Tests(EarlyRegisterFactory factory)
 		var grants = Substitute.For<IUserScopeResolutionRepository>();
 		grants.HasActiveTenantWideAssignmentAsync(actor, token).Returns(Task.FromCanceled<bool>(token));
 		var resolver = Substitute.For<IUserScopeService>();
-		var access = ActivatorUtilities.CreateInstance<HrUserScopeAccessService>(read.ServiceProvider, resolver);
+		var access = new Lazy<HrUserScopeAccessService>(() =>
+			ActivatorUtilities.CreateInstance<HrUserScopeAccessService>(read.ServiceProvider, resolver));
 		var reader = ActivatorUtilities.CreateInstance<AttendanceRegisterReader>(read.ServiceProvider, user, cancellation, grants, access);
 		var input = new GetGroupedAttendanceRegisterInput { StartDate = Day, EndDate = Day, IncludeDays = false };
 		await Assert.ThrowsAnyAsync<OperationCanceledException>(() => reader.ValidateScopeAsync(input));
+		Assert.False(access.IsValueCreated);
 		await resolver.DidNotReceiveWithAnyArgs().GetUserScopeAsync(default);
 
 		user.TenantId.Returns(Guid.NewGuid());
@@ -68,6 +71,28 @@ public class AttendanceSummaryAccess_Tests(EarlyRegisterFactory factory)
 		resolver.GetUserScopeAsync(actor).Returns(restricted);
 		Assert.Same(restricted, (await reader.ValidateScopeAsync(input)).Scope);
 		await grants.ReceivedWithAnyArgs(1).HasActiveTenantWideAssignmentAsync(default);
+	}
+
+	[Fact]
+	public async Task Year_roster_only_skips_the_scoped_query_for_school_wide_access()
+	{
+		using var scope = Factory.Services.CreateScope();
+		var services = scope.ServiceProvider;
+		using var school = services.GetRequiredService<ICurrentTenant>().Change(School);
+		using var read = AttendanceSummaryRead.Begin(services.GetRequiredService<IUnitOfWorkManager>());
+		var query = new Lazy<HrEmployeeScopeQueryService>(read.ServiceProvider.GetRequiredService<HrEmployeeScopeQueryService>);
+		var reader = ActivatorUtilities.CreateInstance<AttendanceRegisterRowReader>(read.ServiceProvider, query);
+		var day = SeededAttendanceCalendar.WorkingDay;
+		var input = new GetGroupedAttendanceRegisterInput { AcademicYearId = Factory.SeededAcademicYearId, IncludeDays = false };
+		var full = await reader.LoadBatchesAsync(input, day, day,
+			new UserScopeContext { TenantId = School, HasWildcardAcademicYear = true }, aggregate: true);
+		Assert.NotEmpty(full.EmployeeIds);
+		Assert.False(query.IsValueCreated);
+
+		var restricted = await reader.LoadBatchesAsync(input, day, day,
+			new UserScopeContext { TenantId = School, MediumStageIds = [Guid.NewGuid()] }, aggregate: true);
+		Assert.True(query.IsValueCreated);
+		Assert.Empty(restricted.EmployeeIds);
 	}
 
 	[Theory]

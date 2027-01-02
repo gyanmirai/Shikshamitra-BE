@@ -77,7 +77,8 @@ public class AttendanceRegisterApi_Tests(ShikshaMitraApiTestFactory factory) : A
 	public async Task Expansion_on_an_ordinary_day_skips_unrelated_assignments_and_uses_current_capture_rules()
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
-		var day = SeededAttendanceCalendar.WorkingDay;
+		// Keep the entire payroll month before the dashboard group's September assignment and October holiday.
+		var day = SeededAttendanceCalendar.WorkingDay.AddDays(-56);
 		var employee = await CreateActiveRegisterEmployeeAsync($"Detail{Guid.NewGuid():N}", day.AddDays(-1).ToDateTime(TimeOnly.MinValue));
 		await AssignBrokenEmployeePolicyAsync(Guid.NewGuid(), day);
 

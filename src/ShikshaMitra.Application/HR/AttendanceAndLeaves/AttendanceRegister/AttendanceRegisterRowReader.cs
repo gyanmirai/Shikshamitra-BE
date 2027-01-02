@@ -15,7 +15,7 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
 public partial class AttendanceRegisterRowReader(
 	IEmployeeAttendanceRepository employeeAttendanceRepository,
-	HrEmployeeScopeQueryService hrEmployeeScopeQueryService,
+	Lazy<HrEmployeeScopeQueryService> hrEmployeeScopeQueryService,
 	AttendanceRegisterLookupReader lookupReader,
 	IAttendanceSummaryCalendarReader summaryCalendar,
 	Lazy<AttendanceCaptureModeReadLookupReader> captureModes,

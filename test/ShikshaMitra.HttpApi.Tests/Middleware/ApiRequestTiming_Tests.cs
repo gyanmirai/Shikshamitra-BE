@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics.Metrics;
 using System.Net;
+using System.Net.Http;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
@@ -568,6 +569,40 @@ public class ApiRequestTiming_Tests
 			logger.Messages[0].ShouldNotContain("private-");
 			using var second = await client.GetAsync("/api/other");
 			logger.Messages[1].ShouldContain("PgPhysicalOpens=0 PgPhysicalOpenMs=0 PgPoolWaits=0 PgPoolWaitMs=0");
+		}
+		finally
+		{
+			await observer.StopAsync(CancellationToken.None);
+		}
+	}
+
+	[Theory]
+	[InlineData(true, "GET", "/api/hr/attendance/register/grouped", true)]
+	[InlineData(false, "GET", "/api/hr/attendance/register/grouped", false)]
+	[InlineData(true, "POST", "/api/hr/attendance/register/grouped", false)]
+	[InlineData(true, "GET", "/api/hr/attendance/register", false)]
+	public async Task Register_timings_require_diagnostics_and_exact_read(bool enabled, string method, string path, bool expected)
+	{
+		var observer = new ApiRequestTimingObserver();
+		await observer.StartAsync(CancellationToken.None);
+		try
+		{
+			using var server = CreateServer(new RecordingLogger(), async context =>
+			{
+				RegisterReadDiagnostics.Mark(RegisterPhase.Entry);
+				await Task.Yield();
+				RegisterReadDiagnostics.Mark(RegisterPhase.Calendar);
+				RegisterReadDiagnostics.Mark(RegisterPhase.Calendar);
+				await context.Response.WriteAsync("ok");
+			}, includePhases: enabled);
+			using var client = server.CreateClient();
+			using var request = new HttpRequestMessage(new HttpMethod(method), path + "?employeeId=private-value");
+			using var response = await client.SendAsync(request);
+			var metrics = string.Join(",", response.Headers.GetValues("Server-Timing"));
+			metrics.Contains("att-entry;dur=").ShouldBe(expected);
+			metrics.Split("att-calendar;dur=").Length.ShouldBe(expected ? 2 : 1);
+			metrics.ShouldNotContain("att-punches");
+			metrics.ShouldNotContain("private-value");
 		}
 		finally
 		{

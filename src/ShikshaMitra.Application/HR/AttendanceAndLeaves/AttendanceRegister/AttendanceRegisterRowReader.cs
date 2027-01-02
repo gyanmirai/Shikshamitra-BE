@@ -45,6 +45,7 @@ public partial class AttendanceRegisterRowReader(
 		bool aggregate = false)
 	{
 		var (employees, yearStageNames) = await BuildFilteredEmployeesAsync(input, startDate, endDate, scope);
+		RegisterReadDiagnostics.Mark(RegisterPhase.Roster);
 		if (selectedEmployeeIds != null) { var selected = selectedEmployeeIds.ToHashSet(); employees = employees.Where(x => selected.Contains(x.EmployeeId)).ToList(); }
 		var batches = await LoadEmployeesAsync(input, startDate, endDate, employees, includeWeeklyOffs, aggregate);
 		return batches with { YearStageNames = yearStageNames };
@@ -93,9 +94,11 @@ public partial class AttendanceRegisterRowReader(
 		var shared = (aggregate && summaryOnly || expansion) && !includeWeeklyOffs && report == null
 			? await summaryCalendar.TryReadSharedAsync(startDate, endDate)
 			: null;
+		RegisterReadDiagnostics.Mark(RegisterPhase.Shared);
 		var (calendarLookup, sharedMode) = summaryOnly && shared != null
 			? (new Dictionary<(Guid, DateOnly), RegisterCalendarDay>(), shared.Mode)
 			: await Lookups.BuildRosterCalendarAsync(employees, dates, includeWeeklyOffs, summaryOnly, report, shared, expansion);
+		RegisterReadDiagnostics.Mark(RegisterPhase.Calendar);
 		var roster = employees;
 		RegisterSummaries? summaries = null;
 		if (aggregate && summaryOnly && input.Status is null && input.PayrollState == AttendanceRegisterPayrollState.All)
@@ -114,6 +117,7 @@ public partial class AttendanceRegisterRowReader(
 		var dailyIds = employees.Select(x => x.EmployeeId).ToArray();
 		var attendanceByEmployeeDate = dailyIds.Length == 0 ? [] : await LoadLatestPunchesAsync(
 			Daily(attendanceQuery, dailyIds), summaryOnly, !string.IsNullOrWhiteSpace(input.Search), report != null);
+		RegisterReadDiagnostics.Mark(RegisterPhase.Punches);
 		// Combine incomplete marks from the SQL aggregate and the day-filtered subset.
 		// A detail read still needs capture settings on every date, even unmarked days.
 		Dictionary<(Guid EmployeeId, DateOnly Date), AttendanceCaptureMode> captureModeLookup;
@@ -134,6 +138,7 @@ public partial class AttendanceRegisterRowReader(
 				? await ResolveMissingPunchCaptureModesAsync(attendanceByEmployeeDate.Values)
 				: await captureModes.Value.ResolveForDatesAsync(employeeIds, dates);
 		}
+		RegisterReadDiagnostics.Mark(RegisterPhase.Capture);
 		if (employees.Count == 0) return new(employeeIds, dates, [], summaries);
 
 		// Only employees that require daily filtering need a calendar entry per holiday.

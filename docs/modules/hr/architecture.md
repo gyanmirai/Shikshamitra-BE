@@ -71,6 +71,11 @@ For school-wide summaries and single-employee expansions without a single stage 
 The same query returns stage labels for those assignments so the page can display them without another lookup.
 Staff without a matching stage remain eligible for the unfiltered roster, and a punch can supply a stage only if it still matches the live assignments and filters.
 After the summary model is selected, expanding a single employee reuses its read-only mappings for attendance, approved leave and dated shifts.
+With request phase diagnostics enabled, only a GET to the grouped register adds the [attendance intervals](../../../src/ShikshaMitra.Application/HR/AttendanceAndLeaves/AttendanceRegister/RegisterReadDiagnostics.cs) to Server-Timing.
+Each att- duration runs from the preceding recorded boundary, with entry measured from API request timing start.
+They overlap the app and database totals.
+An omitted phase has no separate measurement.
+No employee, permission, school, policy or filter values are recorded.
 The expansion checks live access again and reads the current school time zone.
 In the register's read-only unit, an active unrestricted assignment for the current school covers the entire reporting hierarchy.
 Without that proof the register resolves full user scope.

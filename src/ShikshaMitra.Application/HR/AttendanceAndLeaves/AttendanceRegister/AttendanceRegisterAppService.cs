@@ -23,6 +23,7 @@ public class AttendanceRegisterAppService(
 
 	public async Task<GroupedAttendanceRegisterResponse> GetGroupedAsync(GetGroupedAttendanceRegisterInput input)
 	{
+		RegisterReadDiagnostics.Mark(RegisterPhase.Entry);
 		// A single employee expansion can reuse the model selected by the roster.
 		// A direct detail request must not select a model for later summaries.
 		var useSummary = CurrentUnitOfWork?.Options.IsTransactional != true &&

@@ -30,6 +30,8 @@ public sealed class ApiRequestTimingMiddleware(RequestDelegate next,
 		var trackPayrollRead = HttpMethods.IsGet(context.Request.Method) &&
 			(path == "/api/payroll/run/register" || path == "/api/payroll/run/previews/current");
 		using var timing = ApiRequestTimingScope.Start(trackPayrollRead);
+		if (_includePhases && HttpMethods.IsGet(context.Request.Method) && path == "/api/hr/attendance/register/grouped")
+			timing.TrackRegister();
 		string? payrollPhases = null;
 		context.Response.OnStarting(() =>
 		{
@@ -39,6 +41,8 @@ public sealed class ApiRequestTimingMiddleware(RequestDelegate next,
 				timing.ElapsedMilliseconds, timing.CommandMilliseconds, timing.ConnectionMilliseconds);
 			if (_includePhases)
 			{
+				if (timing.FormatRegisterPhases() is { } register)
+					header += ", " + register;
 				var phase = timing.ReadPhases();
 				header += Metric("pre-auth", phase.BeforeAuth) + Metric("auth", phase.Auth) +
 					Metric("post-auth", phase.AfterAuth) + Metric("endpoint", phase.Endpoint);

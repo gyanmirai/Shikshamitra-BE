@@ -73,6 +73,7 @@ public partial class AttendanceRegisterLookupReader
 		var end = dateList.Last();
 		var candidates = common == null && (report == null || !includeWeeklyOffs)
 			? await staffHolidays.Value.ReadDatesAsync(start, end) : null;
+		RegisterReadDiagnostics.Mark(RegisterPhase.Candidates);
 		if (holidaysOnly && !includeWeeklyOffs && candidates != null)
 		{
 			dateList.RemoveAll(date => !candidates.Possible.Contains(date));

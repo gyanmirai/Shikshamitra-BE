@@ -34,8 +34,11 @@ public class AttendanceRegisterTimingReader(
 				row.ApprovedSchoolTimeZoneId, row.ApprovedLeaveStart, row.ApprovedLeaveEnd,
 				row.ApprovedExpectedWorkStart, row.ApprovedExpectedWorkEnd, row.ShiftHalf))));
 		var leaveByEmployee = leaveRows.ToLookup(row => row.Leave.EmployeeId);
+		RegisterReadDiagnostics.Mark(RegisterPhase.Leave);
 		var assignmentByEmployee = (await shifts.LoadAsync(ids, from, until)).ToLookup(row => row.EmployeeId);
+		RegisterReadDiagnostics.Mark(RegisterPhase.Shifts);
 		var defaultZone = await timeZones.ReadAsync();
+		RegisterReadDiagnostics.Mark(RegisterPhase.Zone);
 		var emptyDayTimings = new Dictionary<EmptyDayTimingKey, AttendanceRegisterTimingDto>();
 		foreach (var row in rows)
 		{

@@ -47,7 +47,7 @@ public partial class MobileFinanceReadService
 		return MobileFinanceProjection.PaymentSummary(studentId,yearId,paid.Select(x=>(
 			MobileFinanceProjection.PaymentAmount(x.TotalPaidFee,byPayment.GetValueOrDefault(x.Id)??[]),x.Status,DateOnly.FromDateTime(x.CreationTime))));
 	}
-	private async Task<List<MobileFinancePayment>> PaymentDtosAsync(List<FeeRecordMetadata> rows,Guid studentId,Guid academicYearId,CancellationToken cancellationToken)
+	private async Task<List<MobileFinancePayment>> PaymentDtosAsync(List<FeeRecordMetadata> rows,Guid studentId,Guid academicYearId,CancellationToken cancellationToken, bool transactionHistory = false)
 	{
 		var ids=rows.Select(x=>x.Id).ToArray();
 		var splits=await methods.GetListAsync(x=>x.StudentId==studentId&&Enumerable.Contains(ids,x.FeeRecordMetadataId),cancellationToken:cancellationToken);
@@ -58,7 +58,9 @@ public partial class MobileFinanceReadService
 		return rows.Select(x=>new MobileFinancePayment(x.Id,x.ReceiptNumber,DateOnly.FromDateTime(x.CreationTime),
 			MobileFinanceProjection.Money(MobileFinanceProjection.PaymentAmount(x.TotalPaidFee,splits.Where(s=>s.FeeRecordMetadataId==x.Id).Select(s=>s.Amount).ToList())),x.Status.ToString(),
 			splits.Where(s=>s.FeeRecordMetadataId==x.Id).Select(s=>s.PaymentMethod.ToString()).Distinct().ToList(),
-			documents.Where(r=>r.FeeCollectionTransactionId==x.Id).Select(r=>MobileFinanceProjection.ReceiptReference(documentMap[r.Id])).ToList())).ToList();
+			transactionHistory
+				? TransactionReceiptReferences(documents.Where(r => r.FeeCollectionTransactionId == x.Id).Select(r => documentMap[r.Id]).ToList(), x.Status.ToString())
+				: documents.Where(r=>r.FeeCollectionTransactionId==x.Id).Select(r=>MobileFinanceProjection.ReceiptReference(documentMap[r.Id])).ToList())).ToList();
 	}
 	[Authorize(Permissions.ViewReceipts)]
 	public async Task<MobileFinanceList<MobileFinanceReceipt>> ReceiptsAsync(Guid studentId, Guid academicYearId, int skipCount = 0, int maxResultCount = 20, CancellationToken cancellationToken = default)

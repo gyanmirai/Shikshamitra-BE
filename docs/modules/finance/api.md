@@ -865,10 +865,11 @@ Ordering is `occurredAt` descending followed by `transactionId` ordinal ascendin
 | `date`, `occurredAt` | Source calendar date (`yyyy-MM-dd`) and authoritative event instant (UTC ISO timestamp) |
 | `amount`, `currency` | Positive fixed two-decimal string and `INR` |
 | `status` | Existing collection/settlement status; recorded returns use `Reversed` |
-| `paymentMethods`, `receipts` | Method names and existing receipt references; receipt references require the independent Receipts View action |
+| `paymentMethods`, `receipts` | Method names and effective receipt references; receipt references require the independent Receipts View action. Each reference includes its own `amount`, `title`, and `status` for the mobile history card. |
 | `paymentId` | Collection GUID for payment rows; null for refund and return rows |
 
 Fee, charge and combined collections each appear once by collection metadata ID, with validated decimal payment-method evidence.
+Within each collection, a provisional receipt remains visible until its linked final receipt for the same scope is available. The final then replaces it in the history. Separate fee and charge documents retain their own amounts and verification status; a genuinely combined document remains a single receipt. The collection count and annual payment summary are independent of document count.
 Collection calendar dates and instants retain the existing payment history's creation timestamp semantics.
 Zero-value metadata is omitted from this positive-amount cash feed; `/payments` retains its existing contract.
 Refund View independently controls inclusion of both payout and return rows and their contribution to `totalCount`.

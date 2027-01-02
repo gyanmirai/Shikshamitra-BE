@@ -26,7 +26,7 @@ public partial class MobileFinanceReadService
 			&& x.StudentId == studentId && x.AcademicYearId == academicYearId && x.TotalPaidFee > 0);
 		var total = await AsyncExecuter.CountAsync(paymentQuery, cancellationToken);
 		var paymentRows = await AsyncExecuter.ToListAsync(paymentQuery.OrderByDescending(x => x.CreationTime).ThenBy(x => x.Id).Take(take), cancellationToken);
-		var paymentDtos = await PaymentDtosAsync(paymentRows, studentId, academicYearId, cancellationToken);
+		var paymentDtos = await PaymentDtosAsync(paymentRows, studentId, academicYearId, cancellationToken, transactionHistory: true);
 		var dates = paymentRows.ToDictionary(x => x.Id, x => Utc(x.CreationTime));
 		var candidates = paymentDtos.Select(x => new MobileFinanceTransaction($"payment:{x.PaymentId:D}", "payment", x.Date,
 			dates[x.PaymentId], x.Amount, "in", x.Status, x.PaymentMethods, x.Receipts, x.PaymentId)).ToList();
@@ -37,6 +37,31 @@ public partial class MobileFinanceReadService
 		{
 			PaymentSummary = await PaymentSummaryAsync(studentId, academicYearId, cancellationToken)
 		};
+	}
+
+	internal static IReadOnlyList<MobileFinanceReceiptReference> TransactionReceiptReferences(
+		IReadOnlyList<MobileFinanceReceipt> receipts, string paymentStatus)
+	{
+		var finals = receipts.Where(r => r.ReceiptKind is "FinalFee" or "FinalCharge").ToList();
+		return receipts.Where(r => !(r.ReceiptKind is "ProvisionalFee" or "ProvisionalCharge") ||
+			!finals.Any(f => f.ReceiptScope == r.ReceiptScope &&
+				(f.Id == r.LinkedFinalReceiptId || f.LinkedProvisionalReceiptId == r.Id)))
+			.OrderBy(r => r.ReceiptScope == "Fee" ? 0 : 1).ThenBy(r => r.ReceiptScope, StringComparer.Ordinal).ThenBy(r => r.Id)
+			.Select(r =>
+			{
+				var provisional = r.ReceiptKind is "ProvisionalFee" or "ProvisionalCharge";
+				var scope = r.ReceiptScope == "Combined" ? "Fee and Charge" : r.ReceiptScope;
+				var status = r.VerificationStatus == "Rejected" ? "Rejected"
+					: paymentStatus is "Reversed" or "Cancelled" ? paymentStatus
+					: provisional ? (r.VerificationStatus == "Verified" ? "Verified" : "PendingVerification")
+					: "Paid";
+				return MobileFinanceProjection.ReceiptReference(r) with
+				{
+					Amount = r.TotalPaidAmount,
+					Title = $"{(provisional ? "Provisional" : "Final")} {scope} Receipt",
+					Status = status
+				};
+			}).ToList();
 	}
 
 	private async Task<int> AddRefundTransactionsAsync(List<MobileFinanceTransaction> result, Guid studentId, Guid yearId, int take, CancellationToken ct)

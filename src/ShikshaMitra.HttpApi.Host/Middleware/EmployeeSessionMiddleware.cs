@@ -16,7 +16,8 @@ public sealed class EmployeeSessionMiddleware(IDbContextProvider<AccessReadDbCon
 	ICurrentTenant tenant, IUnitOfWorkManager units, IConfiguration configuration, MfaSessionProof proof, UserSessionProof sessions)
 	: IMiddleware, ITransientDependency
 {
-	private readonly bool enforce = configuration.GetValue("Security:RequirePrivilegedMfa", true);
+	private readonly bool enforce = configuration.GetValue("Security:RequirePrivilegedMfa", true) &&
+		!configuration.GetValue("Security:PauseAuthenticatorLogin", false);
 
 	public async Task InvokeAsync(HttpContext context, RequestDelegate next)
 	{

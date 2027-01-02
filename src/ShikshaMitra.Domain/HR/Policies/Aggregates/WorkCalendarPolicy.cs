@@ -120,14 +120,16 @@ public class WorkCalendarPolicy : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		Version++;
 	}
 
-	public IReadOnlyList<int> GetCustomWeeklyOffs()
+	public IReadOnlyList<int> GetCustomWeeklyOffs() => ReadCustomWeeklyOffs(CustomWeeklyOffsJson);
+
+	public static IReadOnlyList<int> ReadCustomWeeklyOffs(string? json)
 	{
-		if (string.IsNullOrWhiteSpace(CustomWeeklyOffsJson))
+		if (string.IsNullOrWhiteSpace(json))
 		{
 			return Array.Empty<int>();
 		}
 
-		return JsonSerializer.Deserialize<List<int>>(CustomWeeklyOffsJson) ?? (IReadOnlyList<int>)Array.Empty<int>();
+		return JsonSerializer.Deserialize<List<int>>(json) ?? (IReadOnlyList<int>)Array.Empty<int>();
 	}
 
 	private static string? NormalizeCustomWeeklyOffs(IReadOnlyList<int>? customWeeklyOffs)

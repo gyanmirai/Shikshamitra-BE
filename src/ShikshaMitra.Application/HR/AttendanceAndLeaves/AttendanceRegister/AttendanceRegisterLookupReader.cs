@@ -12,7 +12,7 @@ using Volo.Abp.Linq;
 namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
 public partial class AttendanceRegisterLookupReader(
-	IRepository<EducationMediumStage, Guid> mediumStageRepository,
+	Lazy<IRepository<EducationMediumStage, Guid>> mediumStageRepository,
 	IAbpLazyServiceProvider services,
 	Lazy<StaffHolidayReader> staffHolidays,
 	Lazy<IRepository<Employee, Guid>> employeeRepository,
@@ -22,7 +22,7 @@ public partial class AttendanceRegisterLookupReader(
 	// Summary reads with no possible holidays never need the policy graph.
 	private HrAttendanceWorkCalendarResolver Calendars => services.LazyGetRequiredService<HrAttendanceWorkCalendarResolver>();
 
-	internal async Task<HashSet<Guid>> GetYearStageIdsAsync(List<Guid> assignedIds, Guid academicYearId)
+	internal async Task<Dictionary<Guid, string>> GetYearStagesAsync(List<Guid> assignedIds, Guid academicYearId)
 	{
 		if (assignedIds.Count == 0) return [];
 
@@ -32,7 +32,8 @@ public partial class AttendanceRegisterLookupReader(
 		var stages = await directory.GetQueryableAsync();
 		var query = stages.Where(stage => assignedIds.Contains(stage.Id)
 			&& stage.EducationMedium.EducationBoard.AcademicYearId == academicYearId);
-		return (await asyncExecuter.ToListAsync(query.Select(stage => stage.Id))).ToHashSet();
+		return (await asyncExecuter.ToListAsync(query.Select(stage => new { stage.Id, stage.Name })))
+			.ToDictionary(stage => stage.Id, stage => stage.Name);
 	}
 
 	internal async Task<Dictionary<Guid, string>> BuildStageNameLookupAsync(IEnumerable<Guid> stageIds)
@@ -43,7 +44,7 @@ public partial class AttendanceRegisterLookupReader(
 			return new Dictionary<Guid, string>();
 		}
 
-		var query = await mediumStageRepository.GetQueryableAsync();
+		var query = await mediumStageRepository.Value.GetQueryableAsync();
 		return (await asyncExecuter.ToListAsync(query.Where(stage => ids.Contains(stage.Id))
 			.Select(stage => new { stage.Id, stage.Name }))).ToDictionary(stage => stage.Id, stage => stage.Name);
 	}

@@ -40,10 +40,70 @@ public class AttendanceRegisterApi_Tests(ShikshaMitraApiTestFactory factory) : A
 {
 	private const string RegisterUrl = "/api/hr/attendance/register";
 
-	private sealed class SharedCalendar(AttendanceCaptureMode mode) : IAttendanceSummaryCalendarReader
+	private sealed class SharedCalendar(AttendanceCaptureMode? mode, DateOnly? holiday = null) : IAttendanceSummaryCalendarReader
 	{
 		public Task<AttendanceSummaryCalendar?> TryReadSharedAsync(DateOnly start, DateOnly end) =>
-			Task.FromResult<AttendanceSummaryCalendar?>(new(mode, new Dictionary<DateOnly, string>()));
+			Task.FromResult<AttendanceSummaryCalendar?>(new(mode, holiday is { } date
+				? new Dictionary<DateOnly, string> { [date] = "Closed" }
+				: new Dictionary<DateOnly, string>()));
+	}
+
+	[Fact]
+	public async Task Shared_holidays_cover_partial_service_without_resolving_capture_for_complete_punches()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var day = SeededAttendanceCalendar.WorkingDay;
+		var employee = await CreateActiveRegisterEmployeeAsync($"Partial{Guid.NewGuid():N}", day.ToDateTime(TimeOnly.MinValue));
+		await SeedAttendanceAsync(employee.Id, day, null, timeIn: new TimeOnly(9, 0), timeOut: new TimeOnly(17, 0));
+
+		using var scope = Factory.Services.CreateScope();
+		using var school = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
+		using var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+		var capture = new Lazy<AttendanceCaptureModeReadLookupReader>(
+			() => scope.ServiceProvider.GetRequiredService<AttendanceCaptureModeReadLookupReader>());
+		var reader = ActivatorUtilities.CreateInstance<AttendanceRegisterRowReader>(scope.ServiceProvider, new SharedCalendar(null, day), capture);
+		var input = new GetGroupedAttendanceRegisterInput { IncludeDays = false, EmployeeId = employee.Id };
+		var batches = await reader.LoadBatchesAsync(input, day.AddDays(-1), day,
+			new UserScopeContext { HasWildcardAcademicYear = true }, aggregate: true);
+
+		var row = batches.Rows.Single().Single();
+		row.AttendanceDate.ShouldBe(day);
+		row.IsHoliday.ShouldBeTrue();
+		row.IsMarked.ShouldBeTrue();
+		capture.IsValueCreated.ShouldBeFalse();
+	}
+
+	[Fact]
+	public async Task Expansion_on_an_ordinary_day_skips_unrelated_assignments_and_uses_current_capture_rules()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var day = SeededAttendanceCalendar.WorkingDay;
+		var employee = await CreateActiveRegisterEmployeeAsync($"Detail{Guid.NewGuid():N}", day.AddDays(-1).ToDateTime(TimeOnly.MinValue));
+		await AssignBrokenEmployeePolicyAsync(Guid.NewGuid(), day);
+
+		async Task<AttendanceCaptureMode> ReadAsync(bool expectUniform)
+		{
+			using var scope = Factory.Services.CreateScope();
+			var services = scope.ServiceProvider;
+			using var school = services.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
+			using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			Assert.Null(await services.GetRequiredService<IAttendanceSummaryCalendarReader>().TryReadSharedAsync(day, day));
+			var capture = new Lazy<AttendanceCaptureModeReadLookupReader>(services.GetRequiredService<AttendanceCaptureModeReadLookupReader>);
+			var reader = ActivatorUtilities.CreateInstance<AttendanceRegisterRowReader>(services, capture);
+			var input = new GetGroupedAttendanceRegisterInput { IncludeDays = true, EmployeeId = employee.Id };
+			var batches = await reader.LoadBatchesAsync(input, day, day, new UserScopeContext { HasWildcardAcademicYear = true });
+			var row = Assert.Single(Assert.Single(batches.Rows));
+			Assert.NotNull(row.Calendar.Policy);
+			Assert.Equal(row.Calendar.Policy.CaptureMode, row.CaptureMode);
+			if (expectUniform) Assert.False(capture.IsValueCreated);
+			return row.CaptureMode;
+		}
+
+		var original = await ReadAsync(expectUniform: true);
+		var mode = original == AttendanceCaptureMode.ManualStatus
+			? AttendanceCaptureMode.ManualWithTime : AttendanceCaptureMode.ManualStatus;
+		await AssignCapturePolicyAsync(employee.Id, day, mode);
+		Assert.Equal(mode, await ReadAsync(expectUniform: false));
 	}
 
 	[Fact]
@@ -1185,6 +1245,10 @@ public class AttendanceRegisterApi_Tests(ShikshaMitraApiTestFactory factory) : A
 		var grouped = $"{RegisterUrl}/grouped{query}";
 		var unrestricted = await Client.GetFromJsonAsync<GroupedAttendanceRegisterResponse>(grouped + "&includeDays=false", JsonOptions);
 		unrestricted!.Items.Single().EducationMediumStageId.ShouldBe(stages.OtherYearStageId);
+		var selectedYear = (await Client.GetFromJsonAsync<GroupedAttendanceRegisterResponse>(
+			$"{grouped}&academicYearId={stages.AcademicYearId}&includeDays=false", JsonOptions))!.Items.Single();
+		selectedYear.EducationMediumStageId.ShouldBe(stages.CurrentYearStageId);
+		selectedYear.EducationMediumStageName.ShouldBe(stages.CurrentYearStageName);
 		using var denied = await scoped.GetAsync($"{grouped}&educationMediumStageId={stages.OtherYearStageId}");
 		await denied.ShouldRejectAsync(HRErrorCodes.TakeAttendanceMediumStageOutOfScope, HttpStatusCode.Forbidden);
 

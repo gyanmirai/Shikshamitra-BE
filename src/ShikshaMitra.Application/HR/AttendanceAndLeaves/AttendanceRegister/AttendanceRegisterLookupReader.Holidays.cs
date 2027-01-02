@@ -51,14 +51,15 @@ public partial class AttendanceRegisterLookupReader
 
 	internal Task<(Dictionary<(Guid, DateOnly), RegisterCalendarDay> Days, AttendanceCaptureMode? SharedMode)>
 		BuildRosterCalendarAsync(IReadOnlyList<IEmployeeGroupCandidate> roster, IEnumerable<DateOnly> dates,
-			bool includeWeeklyOffs, bool summaryOnly, ReportCalendar? report, AttendanceSummaryCalendar? common = null) =>
+			bool includeWeeklyOffs, bool summaryOnly, ReportCalendar? report, AttendanceSummaryCalendar? common = null,
+			bool expansion = false) =>
 		BuildCalendarAsync(roster.Select(person => person.Id), dates, includeWeeklyOffs, summaryOnly, report,
-			summaryOnly ? roster : null, common);
+			summaryOnly ? roster : null, common, expansion);
 
 	private async Task<(Dictionary<(Guid, DateOnly), RegisterCalendarDay> Days, AttendanceCaptureMode? SharedMode)>
 		BuildCalendarAsync(IEnumerable<Guid> employeeIds, IEnumerable<DateOnly> dates, bool includeWeeklyOffs,
 			bool holidaysOnly, ReportCalendar? report, IReadOnlyList<IEmployeeGroupCandidate>? roster,
-			AttendanceSummaryCalendar? common = null)
+			AttendanceSummaryCalendar? common = null, bool expansion = false)
 	{
 		var distinctEmployeeIds = employeeIds.Distinct().ToList();
 		var dateList = dates.Distinct().OrderBy(x => x).ToList();
@@ -78,8 +79,10 @@ public partial class AttendanceRegisterLookupReader
 			if (dateList.Count == 0) return (result, null);
 		}
 
-		// Only the selected employee expansion supplies a fresh shared holiday proof.
-		if (common != null && distinctEmployeeIds is [var employee] &&
+		// Without any school holiday or included override, no payroll calendar can add
+		// a holiday here. Still prove the employee's attendance rules through month end.
+		var ordinary = expansion && report == null && !includeWeeklyOffs && candidates?.Possible.Count == 0;
+		if ((common != null || ordinary) && distinctEmployeeIds is [var employee] &&
 			await services.LazyGetRequiredService<IAttendanceRegisterPolicyReader>().TryReadUniformAsync(employee, start, end) is { } uniform)
 		{
 			var weeklyOffs = uniform.Calendar.GetCustomWeeklyOffs();
@@ -87,7 +90,7 @@ public partial class AttendanceRegisterLookupReader
 			{
 				var weeklyOff = ShikshaMitra.HR.Payroll.Services.PayrollMonthCalendar.IsWeeklyOff(
 					date.DayOfWeek, uniform.Calendar.WeeklyOffPattern, weeklyOffs);
-				var name = common.Holidays.GetValueOrDefault(date);
+				var name = common?.Holidays.GetValueOrDefault(date);
 				result.Add((employee, date), new(name == null ? null : new HolidayInfo(name), uniform.Policy, weeklyOff, null));
 			}
 			return (result, uniform.Policy.CaptureMode);

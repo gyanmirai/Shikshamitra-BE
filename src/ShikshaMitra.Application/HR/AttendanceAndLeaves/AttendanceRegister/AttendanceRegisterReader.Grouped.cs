@@ -24,7 +24,7 @@ public partial class AttendanceRegisterReader
 		var size = NormalizeMaxResultCount(input.MaxResultCount);
 		var offset = Math.Max(input.SkipCount, 0);
 		var page = register.Groups.Skip(offset).Take(size).ToList();
-		var stageNames = await rowReader.Lookups.BuildStageNameLookupAsync(StageIds(page));
+		var stageNames = register.YearStageNames ?? await rowReader.Lookups.BuildStageNameLookupAsync(StageIds(page));
 		if (input.IncludeDays && includeTiming) await timingReader.Value.EnrichAsync(page.SelectMany(group => group.RawDays).ToList());
 		return BuildGroupedPage(register, page, stageNames, offset, size, includeDays: input.IncludeDays);
 	}
@@ -36,7 +36,7 @@ public partial class AttendanceRegisterReader
 		if (register.Groups.Count > populationLimit)
 			throw new BusinessException(HRErrorCodes.ReportPopulationTooLarge);
 
-		var allStageNames = await rowReader.Lookups.BuildStageNameLookupAsync(StageIds(register.Groups));
+		var allStageNames = register.YearStageNames ?? await rowReader.Lookups.BuildStageNameLookupAsync(StageIds(register.Groups));
 		return new CapturedRegisterPages(Page, Enrich);
 
 		GroupedAttendanceRegisterResponse Page(int offset, int size)
@@ -69,7 +69,7 @@ public partial class AttendanceRegisterReader
 			.Concat(batches.Summaries?.Groups(lockLookup, allDayLocks) ?? [])
 			.Where(group => MatchesExceptionFilter(group, input.ExceptionFilter));
 		var groupedRows = AttendanceRegisterOrdering.Apply(groups, input.Sorting);
-		return new(groupedRows, lockLookup, allDayLocks, SummarizeGroups(groupedRows));
+		return new(groupedRows, lockLookup, allDayLocks, SummarizeGroups(groupedRows), batches.YearStageNames);
 	}
 
 	private static IEnumerable<Guid> StageIds(IEnumerable<GroupedRegisterProjection> groups)
@@ -101,7 +101,7 @@ public partial class AttendanceRegisterReader
 
 	private sealed record GroupedRegister(List<GroupedRegisterProjection> Groups,
 		Dictionary<(Guid EmployeeId, string MonthYear), PayrollLockInfo> PayrollLocks,
-		HashSet<DateOnly> DayLocks, AttendanceRegisterSummaryDto Summary);
+		HashSet<DateOnly> DayLocks, AttendanceRegisterSummaryDto Summary, Dictionary<Guid, string>? YearStageNames);
 }
 
 internal sealed record CapturedRegisterPages(

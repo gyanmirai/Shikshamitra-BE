@@ -135,8 +135,10 @@ public class PayrollPolicy : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	public int? GetManualDaysForMonth(int year, int month) =>
 		GetManualMonthDays().FirstOrDefault(x => x.Year == year && x.Month == month)?.ManualDays ?? ManualDays;
 
-	public IReadOnlyList<PayrollHolidayOverride> GetHolidayOverrides() =>
-		DeserializeList<PayrollHolidayOverride>(HolidayOverridesJson);
+	public IReadOnlyList<PayrollHolidayOverride> GetHolidayOverrides() => ReadHolidayOverrides(HolidayOverridesJson);
+
+	public static IReadOnlyList<PayrollHolidayOverride> ReadHolidayOverrides(string? json) =>
+		DeserializeList<PayrollHolidayOverride>(json);
 
 	public IReadOnlyList<PayrollLockedMonthSetting> GetLockedMonthSettings() =>
 		DeserializeList<PayrollLockedMonthSetting>(LockedMonthSettingsJson);

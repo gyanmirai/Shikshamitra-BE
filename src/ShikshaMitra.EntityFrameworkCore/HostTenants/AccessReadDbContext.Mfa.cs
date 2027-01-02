@@ -26,6 +26,17 @@ public partial class AccessReadDbContext
 
 	public sealed record LoginState(bool Active, bool Enrolled, string? Stamp, bool Privileged);
 
+	// Only unenrolled accounts need a privilege decision. A stale enrollment hint
+	// must fall back to the full live check, including indirect memberships.
+	public async Task<LoginState?> GetEnrolledOrCurrentLoginStateAsync(Guid id, Guid? school, CancellationToken cancellationToken)
+	{
+		var enrolled = await Set<AccountState>()
+			.Where(a => a.Id == id && a.TenantId == school && a.TwoFactorEnabled)
+			.Select(a => new LoginState(a.IsActive && !a.IsDeleted, true, a.SecurityStamp, false))
+			.SingleOrDefaultAsync(cancellationToken);
+		return enrolled ?? await GetLoginStateAsync(id, school, cancellationToken);
+	}
+
 	public Task<LoginState?> GetLoginStateAsync(Guid id, Guid? school, CancellationToken cancellationToken)
 	{
 		var units = Set<UnitMember>().Where(m => m.TenantId == school && m.UserId == id)

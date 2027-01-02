@@ -85,15 +85,15 @@ public class HostSessionAppService(InitialSetupStructureReader setup,
 		var names = entries.Where(entry => !entry.Admin).Select(entry => entry.Name).ToArray();
 		if (names.Length == 0) return entries.Select(entry => new SessionPermissionDto(entry.Name, true, true)).ToArray();
 
-		var denied = await denies.GetDeniedAsync(userId);
 		// A built-in admin can have just one permission outside the role provider.
-		// Keep the live provider check without initializing the entire batch pipeline.
+		// Only a positive provider grant can be reduced by a user denial.
 		if (names.Length == 1)
 		{
-			var granted = !denied.Contains(names[0]) && await checker.IsGrantedAsync(names[0]);
+			var granted = await checker.IsGrantedAsync(names[0]) && !(await denies.GetDeniedAsync(userId)).Contains(names[0]);
 			return entries.Select(entry => new SessionPermissionDto(entry.Name, entry.Admin || granted, entry.Admin)).ToArray();
 		}
 
+		var denied = await denies.GetDeniedAsync(userId);
 		var effective = (await checker.IsGrantedAsync(names)).Result;
 		return entries.Select(entry => new SessionPermissionDto(entry.Name,
 			entry.Admin || (!denied.Contains(entry.Name) && effective[entry.Name] == PermissionGrantResult.Granted),

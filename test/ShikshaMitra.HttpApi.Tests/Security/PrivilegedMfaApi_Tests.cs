@@ -9,6 +9,7 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using Volo.Abp.Emailing;
@@ -16,6 +17,7 @@ using OpenIddict.Abstractions;
 using OtpNet;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.Infrastructure.Auth;
+using ShikshaMitra.Infrastructure.Data;
 using ShikshaMitra.Security.Authenticator;
 using Volo.Abp.EntityFrameworkCore;
 using Volo.Abp.Identity;
@@ -129,11 +131,13 @@ public class PrivilegedMfaApi_Tests(PrivilegedMfaFactory factory)
 		var original = await ExchangeAsync(credentials);
 		await ExpectContextAsync(HttpStatusCode.OK);
 
+		System.Data.Common.DbConnection connection;
 		using (var scope = Factory.Services.CreateScope())
 		using (scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(School))
 		using (var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true))
 		{
 			var db = await scope.ServiceProvider.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+			connection = db.Database.GetDbConnection();
 			db.Add(new PermissionGrant(Guid.NewGuid(), "Finance.Revenue.View", "U", id.ToString(), School));
 			await unit.CompleteAsync();
 		}
@@ -160,7 +164,14 @@ public class PrivilegedMfaApi_Tests(PrivilegedMfaFactory factory)
 		credentials["TwoFactorProvider"] = "Authenticator";
 		credentials["TwoFactorCode"] = app.ComputeTotp();
 		var verified = await ExchangeAsync(credentials);
-		await ExpectContextAsync(HttpStatusCode.OK);
+		using (var reads = new SelectCommandCapture("TwoFactorEnabled", connection: connection))
+		{
+			await ExpectContextAsync(HttpStatusCode.OK);
+			var account = Assert.Single(reads.Commands, sql => sql.Contains("SecurityStamp", StringComparison.Ordinal) &&
+				!sql.Contains("PasswordHash", StringComparison.Ordinal));
+			Assert.DoesNotContain("AbpPermissionGrants", account);
+			Assert.DoesNotContain("AbpUserOrganizationUnits", account);
+		}
 		await ExchangeAsync(Refresh(verified));
 		await ExpectContextAsync(HttpStatusCode.OK);
 

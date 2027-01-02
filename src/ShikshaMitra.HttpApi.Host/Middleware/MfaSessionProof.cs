@@ -24,6 +24,8 @@ public sealed class MfaSessionProof(IDataProtectionProvider protection, IConfigu
 	public static void IncludeInAccessToken(ClaimsPrincipal principal) =>
 		principal.FindFirst(ClaimName)?.SetDestinations(OpenIddictConstants.Destinations.AccessToken);
 
+	public static bool IsPresent(ClaimsPrincipal principal) => principal.HasClaim(claim => claim.Type == ClaimName);
+
 	public bool IsVerified(ClaimsPrincipal principal, Guid id, Guid? tenant, string? stamp)
 	{
 		var proof = principal.FindFirst(ClaimName)?.Value;

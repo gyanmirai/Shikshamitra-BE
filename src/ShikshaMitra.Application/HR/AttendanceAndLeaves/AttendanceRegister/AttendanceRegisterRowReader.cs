@@ -44,9 +44,10 @@ public partial class AttendanceRegisterRowReader(
 		bool includeWeeklyOffs = false,
 		bool aggregate = false)
 	{
-		var employees = await BuildFilteredEmployeesAsync(input, startDate, endDate, scope);
+		var (employees, yearStageNames) = await BuildFilteredEmployeesAsync(input, startDate, endDate, scope);
 		if (selectedEmployeeIds != null) { var selected = selectedEmployeeIds.ToHashSet(); employees = employees.Where(x => selected.Contains(x.EmployeeId)).ToList(); }
-		return await LoadEmployeesAsync(input, startDate, endDate, employees, includeWeeklyOffs, aggregate);
+		var batches = await LoadEmployeesAsync(input, startDate, endDate, employees, includeWeeklyOffs, aggregate);
+		return batches with { YearStageNames = yearStageNames };
 	}
 
 	internal async IAsyncEnumerable<List<RegisterProjection>> ReportBatchesAsync(
@@ -54,7 +55,7 @@ public partial class AttendanceRegisterRowReader(
 		Guid[] staffIds, Func<Task>? ensureActive)
 	{
 		var selected = staffIds.ToHashSet();
-		var employees = await BuildFilteredEmployeesAsync(input, startDate, endDate, scope);
+		var (employees, _) = await BuildFilteredEmployeesAsync(input, startDate, endDate, scope);
 		// Keep staff together in register order and release each window's calendar and punches before the next.
 		var size = Math.Max(1, 2000 / (endDate.DayNumber - startDate.DayNumber + 1));
 		foreach (var staff in employees.Where(e => selected.Contains(e.EmployeeId)).Chunk(500))
@@ -93,8 +94,8 @@ public partial class AttendanceRegisterRowReader(
 			? await summaryCalendar.TryReadSharedAsync(startDate, endDate)
 			: null;
 		var (calendarLookup, sharedMode) = summaryOnly && shared != null
-			? (SharedHolidays(employeeIds, shared), shared.Mode)
-			: await Lookups.BuildRosterCalendarAsync(employees, dates, includeWeeklyOffs, summaryOnly, report, shared);
+			? (new Dictionary<(Guid, DateOnly), RegisterCalendarDay>(), shared.Mode)
+			: await Lookups.BuildRosterCalendarAsync(employees, dates, includeWeeklyOffs, summaryOnly, report, shared, expansion);
 		var roster = employees;
 		RegisterSummaries? summaries = null;
 		if (aggregate && summaryOnly && input.Status is null && input.PayrollState == AttendanceRegisterPayrollState.All)
@@ -105,7 +106,7 @@ public partial class AttendanceRegisterRowReader(
 				&& (string.IsNullOrEmpty(search) || MatchesSearch(e, search))).ToDictionary(e => e.EmployeeId);
 			if (wholePeriod.Count > 0)
 			{
-				summaries = await LoadSummariesAsync(attendanceQuery, wholePeriod, dates, calendarLookup, sharedMode);
+				summaries = await LoadSummariesAsync(attendanceQuery, wholePeriod, dates, calendarLookup, sharedMode, shared?.Holidays);
 				employees = employees.Where(e => !wholePeriod.ContainsKey(e.EmployeeId)).ToList();
 			}
 		}
@@ -122,7 +123,7 @@ public partial class AttendanceRegisterRowReader(
 				? await ResolveSummaryModesAsync(roster, summaries, attendanceByEmployeeDate.Values, sharedMode)
 				: [];
 		}
-		else if (expansion && shared != null && calendarLookup.Values.All(day => day.Policy != null))
+		else if (expansion && (shared != null || sharedMode.HasValue) && calendarLookup.Values.All(day => day.Policy != null))
 		{
 			// The full dated attendance resolution already selected the capture policy.
 			captureModeLookup = calendarLookup.ToDictionary(pair => pair.Key, pair => pair.Value.Policy!.CaptureMode);
@@ -134,6 +135,10 @@ public partial class AttendanceRegisterRowReader(
 				: await captureModes.Value.ResolveForDatesAsync(employeeIds, dates);
 		}
 		if (employees.Count == 0) return new(employeeIds, dates, [], summaries);
+
+		// Only employees that require daily filtering need a calendar entry per holiday.
+		if (summaryOnly && shared != null)
+			calendarLookup = SharedHolidays(dailyIds, shared);
 
 		return new(employeeIds, dates, rowProjectionBuilder.BuildBatches(
 			input,
@@ -190,7 +195,7 @@ public partial class AttendanceRegisterRowReader(
 }
 
 internal sealed record RegisterBatches(List<Guid> EmployeeIds, List<DateOnly> Dates, IEnumerable<List<RegisterProjection>> Rows,
-	RegisterSummaries? Summaries = null);
+	RegisterSummaries? Summaries = null, Dictionary<Guid, string>? YearStageNames = null);
 
 internal sealed record RegisterPunch(Guid EmployeeId, DateOnly AttendanceDate, DateTime Updated,
 	EmployeeAttendanceStatusType StatusType, Guid? EducationMediumStageId, DateTimeOffset? TimeIn, DateTimeOffset? TimeOut,

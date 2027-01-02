@@ -3,7 +3,7 @@ module: hr
 domain: architecture
 content_type: Reference
 status: canonical
-updated_on: 2027-01-01
+updated_on: 2027-01-02
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -68,10 +68,14 @@ After the listener starts on multicore hosts, MVC prepares the session, year lis
 The summary runs in a read-only unit of work with the same school and soft-delete filters.
 Each request checks current access and resolves the authorized roster before computing totals or paging.
 For school-wide summaries and single-employee expansions without a single stage filter, the [register lookup](../../../src/ShikshaMitra.Application/HR/AttendanceAndLeaves/AttendanceRegister/AttendanceRegisterLookupReader.cs) checks assigned stages against the selected year through their visible medium and board in one directory query.
+The same query returns stage labels for those assignments so the page can display them without another lookup.
 Staff without a matching stage remain eligible for the unfiltered roster, and a punch can supply a stage only if it still matches the live assignments and filters.
 After the summary model is selected, expanding a single employee reuses its read-only mappings for attendance, approved leave and dated shifts.
-The expansion still resolves the full user scope and reads the current school time zone.
-For an employee with a verified shared holiday calendar, the [detail policy reader](../../../src/ShikshaMitra.EntityFrameworkCore/HR/AttendanceAndLeaves/EfCoreAttendanceRegisterPolicyReader.cs) checks for one covering year and one active default attendance policy with an active calendar in that year.
+The expansion checks live access again and reads the current school time zone.
+In the register's read-only unit, an active unrestricted assignment for the current school covers the entire reporting hierarchy.
+Without that proof the register resolves full user scope.
+The [detail policy reader](../../../src/ShikshaMitra.EntityFrameworkCore/HR/AttendanceAndLeaves/EfCoreAttendanceRegisterPolicyReader.cs) can check one employee when the school has a verified shared holiday calendar or the requested dates contain no published school holiday or included calendar override.
+It requires one covering year and one active default attendance policy with an active calendar in that year.
 The check includes every active group assignment and every direct assignment for the selected employee through payroll month end.
 When all those assignments use the default attendance policy ID, the register reads its weekly schedule and timing rules directly.
 A competing policy or ambiguous result keeps the dated employee and group resolution.
@@ -93,6 +97,9 @@ Attendance and payroll calendars must be active, agree on every requested holida
 If capture modes differ, the summary still resolves incomplete present marks by employee and punch date.
 A moved or excluded holiday suppresses the original date only on the calendar that defines the override.
 The comparison runs on each summary request after roster authorization.
+It reads only the assigned policy fields needed to compare calendars, check overrides and validate weekly schedules.
+For staff eligible throughout the period, the summary counts shared holidays and day locks once per month.
+Employees requiring daily filtering retain their own holiday rows.
 Other configurations use the existing resolver, including its validation of incomplete policy data.
 
 `AttendanceLockReader` serves register and write checks without loading report calendars or stage names.

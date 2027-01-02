@@ -87,6 +87,8 @@ public class StudentProtectionMigration_Tests : ShikshaMitraEntityFrameworkCoreT
 
 		await StudentProtectionStorageMigration.PrepareAsync(db, true, true, legacy);
 		await db.Database.MigrateAsync();
+		await ProtectionRecovery.RestoreIfRequestedAsync(options);
+		db.Database.SetConnectionString(options.ConnectionString);
 		(await db.Database.GetAppliedMigrationsAsync()).ShouldContain(StudentProtectionStorageMigration.MigrationId);
 		(await db.Database.SqlQuery<string>($"""SELECT "AadhaarHash" AS "Value" FROM "AppStudentIdentityCompliances" WHERE "Id"={student}""").SingleAsync())
 			.ShouldBe(StudentFieldProtection.Current.Lookup(tenant, "Aadhaar", aadhaar));
@@ -95,23 +97,19 @@ public class StudentProtectionMigration_Tests : ShikshaMitraEntityFrameworkCoreT
 		otherLookup.ShouldNotBe(StudentFieldProtection.Current.Lookup(tenant, "Aadhaar", aadhaar));
 		var otherCiphertext = await db.Database.SqlQuery<string>($"""SELECT "AadhaarEncrypted" AS "Value" FROM "AppStudentIdentityCompliances" WHERE "Id"={otherStudent}""").SingleAsync();
 		StudentFieldProtection.ReadText(otherTenant, "Identity.Aadhaar", otherCiphertext).ShouldBe(aadhaar);
-		foreach (var (table, column, purpose, expected) in new[]
+		foreach (var (query, purpose, expected) in new (Func<NpgsqlCommand>, string, string)[]
 		{
-			("AppStudentIdentityCompliances", "AadhaarEncrypted", "Identity.Aadhaar", aadhaar),
-			("StudentFamilyDetails", "FatherDetails_AadharNo", "Family.Father.Aadhaar", aadhaar),
-			("StudentFamilyDetails", "MotherDetails_AadharNo", "Family.Mother.Aadhaar", motherAadhaar),
-			("StudentFamilyDetails", "GuardianDetails_AadharNo", "Family.Guardian.Aadhaar", guardianAadhaar),
-			("AppStudentAdditionalDetails", "AdharNo", "Additional.Aadhaar", aadhaar),
-			("StudentBankDetails", "AccountNo", "Bank.AccountNo", account),
-			("AppStudentAdditionalDetails", "PanNo", "Additional.PAN", pan),
-			("AppAdmissionFormFieldValues", "ValueJson", "Admission.Value", answer)
+			(() => new("SELECT \"AadhaarEncrypted\" FROM \"AppStudentIdentityCompliances\" WHERE \"Id\"=@value"), "Identity.Aadhaar", aadhaar),
+			(() => new("SELECT \"FatherDetails_AadharNo\" FROM \"StudentFamilyDetails\" WHERE \"Id\"=@value"), "Family.Father.Aadhaar", aadhaar),
+			(() => new("SELECT \"MotherDetails_AadharNo\" FROM \"StudentFamilyDetails\" WHERE \"Id\"=@value"), "Family.Mother.Aadhaar", motherAadhaar),
+			(() => new("SELECT \"GuardianDetails_AadharNo\" FROM \"StudentFamilyDetails\" WHERE \"Id\"=@value"), "Family.Guardian.Aadhaar", guardianAadhaar),
+			(() => new("SELECT \"AdharNo\" FROM \"AppStudentAdditionalDetails\" WHERE \"Id\"=@value"), "Additional.Aadhaar", aadhaar),
+			(() => new("SELECT \"AccountNo\" FROM \"StudentBankDetails\" WHERE \"Id\"=@value"), "Bank.AccountNo", account),
+			(() => new("SELECT \"PanNo\" FROM \"AppStudentAdditionalDetails\" WHERE \"Id\"=@value"), "Additional.PAN", pan),
+			(() => new("SELECT \"ValueJson\" FROM \"AppAdmissionFormFieldValues\" WHERE \"Id\"=@value"), "Admission.Value", answer),
 		})
 		{
-			await using var conn = new NpgsqlConnection(options.ConnectionString);
-			await conn.OpenAsync();
-			await using var cmd = new NpgsqlCommand($"SELECT \"{column}\" FROM \"{table}\" WHERE \"Id\"=@id", conn);
-			cmd.Parameters.AddWithValue("id", student);
-			var stored = (string)(await cmd.ExecuteScalarAsync())!;
+			var stored = await ProtectionRecovery.ScalarAsync<string>(options.ConnectionString, query, student);
 			stored.ShouldNotBe(expected);
 			StudentFieldProtection.ReadText(tenant, purpose, stored).ShouldBe(expected);
 		}

@@ -47,6 +47,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="Security\Passwords\Assets\common-passwords.sha256-128" LogicalName="ShikshaMitra.Security.Passwords.Assets.common-passwords.sha256-128" />
     <EmbeddedResource Include="Seeders\Assets\profile-seed-00.png" LogicalName="ShikshaMitra.Seeders.Assets.profile-seed-00.png" />
     <EmbeddedResource Include="Seeders\Assets\profile-seed-01.png" LogicalName="ShikshaMitra.Seeders.Assets.profile-seed-01.png" />
     <EmbeddedResource Include="Seeders\Assets\profile-seed-02.png" LogicalName="ShikshaMitra.Seeders.Assets.profile-seed-02.png" />

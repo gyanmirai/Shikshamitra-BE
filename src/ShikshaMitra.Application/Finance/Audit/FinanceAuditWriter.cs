@@ -37,6 +37,12 @@ public class FinanceAuditWriter(
 	];
 	private string? actorNameCache;
 
+	internal async Task<IQueryable<Guid>> GetEditedRefundIdsAsync(Guid actorId) =>
+		(await repository.GetQueryableAsync())
+			.Where(entry => entry.TenantId == currentTenant.Id && entry.ActorUserId == actorId &&
+				entry.EntityType == FinanceAuditEntityTypes.FeeRefund && entry.Action == FinanceAuditActions.Update)
+			.Select(entry => entry.EntityId);
+
 	public async Task<FinanceAuditWriteResult> WriteAsync(
 		Guid? academicYearId,
 		string entityType,

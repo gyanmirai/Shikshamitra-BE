@@ -7,6 +7,18 @@ public class EmployeePayrollDetails : Entity<Guid>
 {
 	public Guid EmployeeId { get; set; }
 
+	public Guid? BankReviewVersion { get; private set; }
+
+	[Volo.Abp.Auditing.DisableAuditing]
+	[System.Text.Json.Serialization.JsonIgnore]
+	public string? PendingBankChange { get; private set; }
+
+	public void SetBankReview(Guid version, string? proposal)
+	{
+		BankReviewVersion = version;
+		PendingBankChange = proposal;
+	}
+
 	public string? BankName { get; set; }
 
 	public string? BranchName { get; set; }

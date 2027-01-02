@@ -3,7 +3,7 @@ module: institute-setup
 domain: architecture
 content_type: Conceptual
 status: canonical
-updated_on: 2026-12-13
+updated_on: 2027-01-01
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -121,7 +121,9 @@ Migration `20261014063540_AddShiftTenantIsolation` adds only `academic_ShiftMana
 
 The signed-in header checks the current school on the host and then reads the school default on the resolved school connection.
 The [branding reader](../../../src/ShikshaMitra.EntityFrameworkCore/TenantSettings/SchoolIdentity/EfCoreSchoolBrandingReader.cs) shares the editor's profile and asset mappings in a separate read-only context.
-Only a custom logo or banner needs a second school query.
+On PostgreSQL the navigation logo query joins the default profile selection to the tenant-owned asset in one statement.
+The separate blob connection resolves the tenant's default container and preferred representation in one read after private ETag validation.
+Other branding reads need a second school query only for a custom logo or banner.
 The reader checks school ownership and image kind before the service evaluates the private ETag or opens a blob.
 Each request resolves the current selection so replacing or hiding an image takes effect on revalidation.
 Profile editing, document overrides and signatures continue through their existing permission and scope checks.

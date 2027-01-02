@@ -490,7 +490,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
 
     [FeeRefundPostgresFact]
     [TestTier(TestTraits.Tiers.Critical)]
-    public async Task Administrator_Cash_Creation_Should_Complete_And_Replay_One_Payout()
+    public async Task Administrator_Cash_Creation_Requires_Independent_Approval_And_Replays_One_Payout()
     {
         var category = await FeeRefundTestHelper.SeedRefundExpenseCategoryAsync(Factory.Services);
         var bank = await FeeRefundTestHelper.SeedSchoolBankAccountAsync(Factory.Services);
@@ -511,23 +511,37 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
                 Lines = [new() { DueFeeId = source.DueFeeId, SourceAllocationId = line.SourceAllocationId, Amount = 200m }]
             };
             administrator.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
-                $"{ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Add},{ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Approve}");
-            var denied = await administrator.PostAsJsonAsync(BaseUrl, input, JsonOptions);
-            denied.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
-            administrator.DefaultRequestHeaders.Remove(AlwaysGrantPermissionChecker.TestPermissionsHeader);
-            var create = await administrator.PostAsJsonAsync(BaseUrl, input, JsonOptions);
+                ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Add);
+            using var create = await administrator.PostAsJsonAsync(BaseUrl, input, JsonOptions);
             create.StatusCode.ShouldBe(HttpStatusCode.Created, await create.Content.ReadAsStringAsync());
             var created = (await create.Content.ReadFromJsonAsync<FeeRefundRequestDto>(JsonOptions))!;
-            created.Status.ShouldBe(FeeRefundStatus.Processed);
-            created.Settlements.Count.ShouldBe(1);
-            created.PayingBankAccountId.ShouldBeNull();
-            created.Settlements.Single().BankAccountId.ShouldBeNull();
-            administrator.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
-                $"{ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Add},{ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Approve}");
-            var deniedReplay = await administrator.PostAsJsonAsync(BaseUrl, input, JsonOptions);
-            deniedReplay.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+            created.Status.ShouldBe(FeeRefundStatus.Submitted);
+            created.Settlements.ShouldBeEmpty();
             administrator.DefaultRequestHeaders.Remove(AlwaysGrantPermissionChecker.TestPermissionsHeader);
-            var replay = await administrator.PostAsJsonAsync(BaseUrl, input, JsonOptions);
+            var url = $"{BaseUrl}/{created.Id}/approve";
+            var approval = new FeeRefundActionDto { ExpenseCategoryId = category, Notes = "Receipt verified" };
+            using var self = await administrator.PostAsJsonAsync(url, approval, JsonOptions);
+            self.IsSuccessStatusCode.ShouldBeFalse();
+            (await self.Content.ReadAsStringAsync()).ShouldContain(FeeRefundErrorCodes.MakerCheckerViolation);
+            (await FeeRefundTestHelper.GetRefundExpensesAsync(Factory.Services, created.Id)).ShouldBeEmpty();
+
+            var checkerId = Guid.NewGuid();
+            await FeeRefundTestHelper.SeedCheckerScopeAsync(Factory.Services, checkerId);
+            await FeeRefundTestHelper.SetAdministratorAsync(Factory.Services, checkerId, true);
+            using var checker = CreateClientAs(checkerId);
+            try
+            {
+                for (var attempt = 0; attempt < 2; attempt++)
+                {
+                    using var paid = await checker.PostAsJsonAsync(url, approval, JsonOptions);
+                    paid.StatusCode.ShouldBe(HttpStatusCode.OK, await paid.Content.ReadAsStringAsync());
+                    var result = (await paid.Content.ReadFromJsonAsync<FeeRefundRequestDto>(JsonOptions))!;
+                    result.Status.ShouldBe(FeeRefundStatus.Processed);
+                    result.Settlements.Single().BankAccountId.ShouldBeNull();
+                }
+            }
+            finally { await FeeRefundTestHelper.SetAdministratorAsync(Factory.Services, checkerId, false); }
+            using var replay = await administrator.PostAsJsonAsync(BaseUrl, input, JsonOptions);
             replay.StatusCode.ShouldBe(HttpStatusCode.Created, await replay.Content.ReadAsStringAsync());
             (await replay.Content.ReadFromJsonAsync<FeeRefundRequestDto>(JsonOptions))!.Id.ShouldBe(created.Id);
             (await FeeRefundTestHelper.GetRefundExpensesAsync(Factory.Services, created.Id)).Count.ShouldBe(1);
@@ -539,7 +553,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
 
     [FeeRefundPostgresFact]
     [TestTier(TestTraits.Tiers.Critical)]
-    public async Task Administrator_Cash_Creation_Without_Bank_Should_Complete_Idempotently()
+    public async Task Administrator_Cash_Creation_Without_Bank_Stays_Pending_On_Replay()
     {
         var category = await FeeRefundTestHelper.SeedRefundExpenseCategoryAsync(Factory.Services);
         var source = await FeeRefundTestHelper.SeedStudentWithPaidDueFeeAsync(Client, Factory.Services,
@@ -562,25 +576,19 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
             var create = await administrator.PostAsJsonAsync(BaseUrl, input, JsonOptions);
             create.StatusCode.ShouldBe(HttpStatusCode.Created, await create.Content.ReadAsStringAsync());
             var created = (await create.Content.ReadFromJsonAsync<FeeRefundRequestDto>(JsonOptions))!;
-            created.Status.ShouldBe(FeeRefundStatus.Processed);
-            created.PayingBankAccountId.ShouldBeNull();
-            created.Settlements.Single().BankAccountId.ShouldBeNull();
-            created.DefaultPayingBankAccountId.ShouldBeNull();
+            created.Status.ShouldBe(FeeRefundStatus.Submitted);
+            created.Settlements.ShouldBeEmpty();
             var replay = await administrator.PostAsJsonAsync(BaseUrl, input, JsonOptions);
             replay.StatusCode.ShouldBe(HttpStatusCode.Created, await replay.Content.ReadAsStringAsync());
             (await replay.Content.ReadFromJsonAsync<FeeRefundRequestDto>(JsonOptions))!.Id.ShouldBe(created.Id);
-            input["expenseCategoryId"] = Guid.NewGuid();
-            var changed = await administrator.PostAsJsonAsync(BaseUrl, input, JsonOptions);
-            changed.IsSuccessStatusCode.ShouldBeFalse();
-            (await changed.Content.ReadAsStringAsync()).ShouldContain(FeeRefundErrorCodes.IdempotencyConflict);
-            (await FeeRefundTestHelper.GetRefundExpensesAsync(Factory.Services, created.Id)).Count.ShouldBe(1);
+            (await FeeRefundTestHelper.GetRefundExpensesAsync(Factory.Services, created.Id)).ShouldBeEmpty();
         }
         finally { await FeeRefundTestHelper.SetAdministratorAsync(Factory.Services, actor, false); }
     }
 
     [FeeRefundPostgresFact]
     [TestTier(TestTraits.Tiers.Critical)]
-    public async Task Historical_V0_Cash_Draft_Administrator_Submission_Should_Preserve_Approval_Without_V1_Payout()
+    public async Task Historical_V0_Cash_Draft_Administrator_Submission_Requires_Independent_Review()
     {
         var source = await FeeRefundTestHelper.SeedStudentWithPaidDueFeeAsync(Client, Factory.Services);
         var request = await FeeRefundTestHelper.CreateRefundRequestAsync(Client, source.StudentId, source.DueFeeId, 200d);
@@ -595,7 +603,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
             submit.StatusCode.ShouldBe(HttpStatusCode.OK, await submit.Content.ReadAsStringAsync());
             var approved = (await submit.Content.ReadFromJsonAsync<FeeRefundRequestDto>(JsonOptions))!;
             approved.WorkflowVersion.ShouldBe(0);
-            approved.Status.ShouldBe(FeeRefundStatus.Approved);
+            approved.Status.ShouldBe(FeeRefundStatus.Submitted);
             approved.Settlements.ShouldBeEmpty();
             (await FeeRefundTestHelper.GetRefundExpensesAsync(Factory.Services, request.Id)).ShouldBeEmpty();
         }

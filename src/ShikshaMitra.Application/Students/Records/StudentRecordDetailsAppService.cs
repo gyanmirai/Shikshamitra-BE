@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Students.StudentEnrollments.Admissions;
+using ShikshaMitra.Students.StudentEnrollments.Onboarding;
 using ShikshaMitra.Students.StudentRecords;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
@@ -19,7 +20,7 @@ namespace ShikshaMitra.Students.Records;
 [Authorize(ShikshaMitraSubmodulePermissions.Students.Records_StudentList.View)]
 public class StudentRecordDetailsAppService(StudentRecordsAccessService access, StudentRecordCustomDetailsService customDetails,
 	StudentRecordPayloadService payloads, IStudentRepository students, IPermissionChecker permissions,
-	StudentRecordFieldOptionsService fieldOptions, StudentRecordFormProjection formProjection) : ApplicationService, IStudentRecordDetailsAppService
+	StudentRecordFieldOptionsService fieldOptions, StudentRecordFormProjection formProjection, StudentCredentialsRecipientReader recipients) : ApplicationService, IStudentRecordDetailsAppService
 {
 	private static readonly string[] Sections = ["general", "family", "communication", "additional", "medical", "bank", "previous-school"];
 	public async Task<StudentRecordDetailsDto> GetAsync(Guid studentId, Guid? academicYearId = null)
@@ -79,6 +80,8 @@ public class StudentRecordDetailsAppService(StudentRecordsAccessService access, 
 					data["isTransportMember"] = JsonSerializer.SerializeToNode(knownFlags.IsTransportMember);
 				}
 				StudentRecordSensitiveJson.Redact(data);
+				if (section == "general" && !string.IsNullOrWhiteSpace(data["email"]?.GetValue<string>()))
+					result.StudentEmail = (await recipients.GetForStudentAsync(studentId)).FirstOrDefault(owner => owner.AccountType == "student")?.Email;
 				row.Data = JsonSerializer.SerializeToElement(data);
 				row.HasData = HasMeaningfulValue(row.Data.Value) || section == "additional" && knownFlags.Additional || section == "medical" && knownFlags.Medical;
 			}

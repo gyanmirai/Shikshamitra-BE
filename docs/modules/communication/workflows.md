@@ -32,7 +32,7 @@ TL;DR: use the shared application services and let the server determine eligible
 2. Family list/calendar and details query occurrences for the selected authorized child.
 3. A parent accepts or declines a future RSVP-enabled occurrence for that child; other invited children's answers are independent.
 4. Existing reminders and cancellations appear in the family inbox. Students can view occurrences but do not respond via the family API.
-5. Email invitations and reminders include named document download links. Opening a link requires a signed-in recipient with access to the schedule.
+5. Email invitations and reminders greet recipients by name, identify the student separately for non-private guardian notices, and include clickable attachment filenames. Opening a link requires a signed-in recipient with access to the schedule.
 6. WhatsApp notices also require an enabled `Academic.SchoolSchedule.Notice` rule with a published template.
    The template can use the school name, schedule title, action, start time and a link to the schedule.
    Only an organizer or co-organizer who can still manage the schedule can open its rule delivery history, and these notices cannot be sent manually.
@@ -47,4 +47,4 @@ TL;DR: use the shared application services and let the server determine eligible
    Announcement email jobs process at most five sends concurrently per batch. Confirmed temporary SMTP rejections are retried automatically after one and five minutes, and known daily sending quota rejections after six and 24 hours, with staggered timing. Automatic retries stop after three total attempts or when the announcement is due. Before a delayed send, the worker rechecks the requesting staff member's access, the original recipient's current identity and destination, and channel and consent eligibility. Eligible failures can still be retried manually.
    Notification channel settings exclude SMS because SMS delivery is unavailable. Legacy SMS selections in saved announcement drafts can be edited, but publishing or scheduling requires removing SMS.
 
-5. Announcement email includes named links to the attached documents. Document links use the existing authenticated file service.
+5. Announcement email greets the recipient by name and includes a separate student and class line for guardians. The Attachments section uses clickable filenames and the existing authenticated file service. Delivery history displays the guardian and student names separately.

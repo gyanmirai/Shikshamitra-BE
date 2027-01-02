@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.Threading;
+using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 
 namespace ShikshaMitra.Diagnostics;
@@ -14,6 +15,7 @@ public sealed class ApiRequestTimingScope : IDisposable
 	private readonly ApiRequestTimingScope? _previous;
 	private readonly Stopwatch _watch = Stopwatch.StartNew();
 	private readonly long[]? _payrollCheckpoints;
+	private long[]? _registerCheckpoints;
 	private long _commandTicks;
 	private long _connectionTicks;
 	private long _connectionCount;
@@ -67,6 +69,32 @@ public sealed class ApiRequestTimingScope : IDisposable
 	public long PoolWaitCount => Interlocked.Read(ref _poolWaitCount);
 	public double PoolWaitMilliseconds => TimeSpan.FromTicks(Math.Max(0, Interlocked.Read(ref _poolWaitTicks))).TotalMilliseconds;
 	public double MaxCommandMilliseconds => TimeSpan.FromTicks(Interlocked.Read(ref _maxCommandTicks)).TotalMilliseconds;
+
+	internal void TrackRegister() => _registerCheckpoints = new long[(int)RegisterPhase.Map + 1];
+	internal bool TracksRegister => _registerCheckpoints != null;
+
+	internal void MarkRegister(RegisterPhase phase)
+	{
+		if (_registerCheckpoints is { } times && (uint)phase < times.Length)
+			Interlocked.CompareExchange(ref times[(int)phase], _watch.Elapsed.Ticks + 1, 0);
+	}
+
+	internal string? FormatRegisterPhases()
+	{
+		if (_registerCheckpoints is not { } times) return null;
+		var metrics = new List<string>(times.Length);
+		long previous = 0;
+		for (var index = 0; index < times.Length; index++)
+		{
+			var end = Interlocked.Read(ref times[index]) - 1;
+			if (end < previous) continue;
+			var name = ((RegisterPhase)index).ToString().ToLowerInvariant();
+			var duration = TimeSpan.FromTicks(end - previous).TotalMilliseconds;
+			metrics.Add(string.Create(CultureInfo.InvariantCulture, $"att-{name};dur={duration:F2}"));
+			previous = end;
+		}
+		return metrics.Count == 0 ? null : string.Join(", ", metrics);
+	}
 
 	public void RecordCommand(TimeSpan duration)
 	{

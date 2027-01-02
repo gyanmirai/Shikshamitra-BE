@@ -4,10 +4,12 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Configuration;
 using OpenIddict.Abstractions;
 using OpenIddict.Server.AspNetCore;
 using ShikshaMitra.Students.Portal;
 using ShikshaMitra.HostTenants;
+using ShikshaMitra.Middleware;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Identity;
 using Volo.Abp.OpenIddict.Controllers;
@@ -21,6 +23,8 @@ public class StudentPortalTokenController : TokenController
 	private Guid? verifiedTemporaryUserId;
 	private StudentPortalLoginService PortalLogin => LazyServiceProvider.LazyGetRequiredService<StudentPortalLoginService>();
 	private TenantActivityChecker TenantActivity => LazyServiceProvider.LazyGetRequiredService<TenantActivityChecker>();
+	private bool AuthenticatorLoginPaused => LazyServiceProvider.LazyGetRequiredService<IConfiguration>()
+		.GetValue("Security:PauseAuthenticatorLogin", false);
 
 	protected override Task UpdateUserLastSignInTimeAsync(IdentityUser user) =>
 		LazyServiceProvider.LazyGetRequiredService<LastSignInWriter>().RecordAsync(user.Id, DateTimeOffset.UtcNow);
@@ -67,10 +71,30 @@ public class StudentPortalTokenController : TokenController
 		return await base.HandleConfirmUserAsync(request, user);
 	}
 
+	protected override async Task<IActionResult> HandleTwoFactorLoginAsync(OpenIddictRequest request, IdentityUser user)
+	{
+		var result = await base.HandleTwoFactorLoginAsync(request, user);
+		if (result is SignInResult signIn)
+			LazyServiceProvider.LazyGetRequiredService<MfaSessionProof>()
+				.Issue(signIn.Principal, user.Id, user.TenantId, user.SecurityStamp);
+		return result;
+	}
+
+	protected override Task<bool> IsTfaEnabledAsync(IdentityUser user)
+	{
+		var request = HttpContext.GetOpenIddictServerRequest();
+		if (AuthenticatorLoginPaused && request?.IsPasswordGrantType() == true &&
+			string.IsNullOrEmpty(request.GetParameter("TwoFactorProvider")?.ToString()) &&
+			string.IsNullOrEmpty(request.GetParameter("TwoFactorCode")?.ToString()) &&
+			string.IsNullOrEmpty(request.GetParameter("RecoveryCode")?.ToString()))
+			return Task.FromResult(false);
+		return base.IsTfaEnabledAsync(user);
+	}
+
 	protected override async Task<IActionResult> SetSuccessResultAsync(OpenIddictRequest request, IdentityUser user)
 	{
 		if (!await TenantActivity.IsActiveAsync(user.TenantId)) return DenyInactiveTenant();
-		if (!await PortalLogin.IsPortalUserAsync(user)) return await base.SetSuccessResultAsync(request, user);
+		if (!await PortalLogin.IsPortalUserAsync(user)) return await WithSessionProofAsync(await base.SetSuccessResultAsync(request, user), user, request.ClientId);
 		var revision = StudentAppAccessEnforcement.GetSessionRevision(user);
 		if (!await PortalLogin.CanAccessAsync(user) || user.ShouldChangePasswordOnNextLogin) return Deny();
 		if (!user.EmailConfirmed && verifiedTemporaryUserId == user.Id)
@@ -88,6 +112,14 @@ public class StudentPortalTokenController : TokenController
 		}
 		var result = await base.SetSuccessResultAsync(request, user);
 		if (result is SignInResult signIn) StudentPortalSessionClaimsHandler.ApplyRevision(signIn.Principal, revision);
+		return await WithSessionProofAsync(result, user, request.ClientId);
+	}
+
+	private async Task<IActionResult> WithSessionProofAsync(IActionResult result, IdentityUser user, string? clientId)
+	{
+		if (result is SignInResult signIn)
+			await LazyServiceProvider.LazyGetRequiredService<UserSessionProof>()
+				.IssueAsync(signIn.Principal, user.Id, user.TenantId, user.SecurityStamp, clientId);
 		return result;
 	}
 
@@ -95,6 +127,16 @@ public class StudentPortalTokenController : TokenController
 	{
 		if (!await TenantActivity.IsActiveAsync(user.TenantId)) return false;
 		if (!await base.PreSignInCheckAsync(user)) return false;
+		var request = HttpContext.GetOpenIddictServerRequest();
+		if (request?.IsRefreshTokenGrantType() == true || request?.IsAuthorizationCodeGrantType() == true || request?.IsDeviceCodeGrantType() == true)
+		{
+			var prior = await HttpContext.AuthenticateAsync(OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
+			if (prior.Principal == null || !LazyServiceProvider.LazyGetRequiredService<UserSessionProof>()
+				.IsVerified(prior.Principal, user.Id, user.TenantId, user.SecurityStamp)) return false;
+			if (!AuthenticatorLoginPaused && user.TwoFactorEnabled && request?.IsRefreshTokenGrantType() == true &&
+				!LazyServiceProvider.LazyGetRequiredService<MfaSessionProof>()
+					.IsVerified(prior.Principal, user.Id, user.TenantId, user.SecurityStamp)) return false;
+		}
 		if (!await PortalLogin.IsPortalUserAsync(user)) return true;
 		if (!user.EmailConfirmed || !await PortalLogin.CanAccessAsync(user)) return false;
 		// Password grants have no previous session. ABP validates the password and

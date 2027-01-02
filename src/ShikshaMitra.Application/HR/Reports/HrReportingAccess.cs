@@ -33,6 +33,12 @@ public class HrReportingAccess(IPermissionChecker permissions, IRepository<Ident
 		return CreatePrincipal(userId, user.UserName, school, names);
 	}
 
+	internal async Task EnsureExportAsync(Guid userId)
+	{
+		if (!await permissions.IsGrantedAsync(await PrincipalAsync(userId), ShikshaMitraSubmodulePermissions.HR.Reports.Export))
+			throw new AbpAuthorizationException();
+	}
+
 	internal static ClaimsPrincipal CreatePrincipal(Guid userId, string userName, Guid? tenantId, IEnumerable<string> roleNames)
 	{
 		var claims = new List<Claim> { new(AbpClaimTypes.UserId, userId.ToString()), new(AbpClaimTypes.UserName, userName) };

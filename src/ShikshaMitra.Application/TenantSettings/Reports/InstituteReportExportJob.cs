@@ -68,7 +68,7 @@ public class InstituteReportExportJob(IInstituteReportJobRepository jobs, ICurre
 			logger.LogError(exception, "Institute report generation failed for {JobId}", args.JobId);
 			using var failure = units.Begin(requiresNew: true, isTransactional: true);
 			var current = await jobs.GetAsync(args.JobId);
-			if (current.Status == "Completed" && current.BlobName == blob) return;
+			if (current.Status is "Completed" or "Revoked" && current.BlobName == blob) return;
 			if (blob != null) await blobs.DeleteAsync(blob);
 			await jobs.FailAsync(args.JobId, lease, DateTime.UtcNow);
 			await failure.CompleteAsync();

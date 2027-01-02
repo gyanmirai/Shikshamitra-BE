@@ -58,7 +58,7 @@ public class PayrollSubmissionHistory(
 		var total = 0;
 		var pendingSections = 0;
 		var pendingApprovals = 0;
-		bool? canSubmit = null, canReview = null, canApprove = null, canFinalizeSelf = null;
+		bool? canSubmit = null, canReview = null, canApprove = null;
 		PayrollSubmission? cursor = null;
 		const int chunkSize = 64;
 		while (true)
@@ -104,9 +104,7 @@ public class PayrollSubmissionHistory(
 					}
 					else if (actor == batch.ApproverId && PayrollApprovalAccess.MatchesRoute(batch, setting))
 					{
-						approver = batch.SelfFinalization
-							? canFinalizeSelf ??= await access.CanApproveAsync(actor, true)
-							: canApprove ??= await access.CanApproveAsync(actor, false);
+						approver = canApprove ??= await access.CanApproveAsync(actor, false);
 					}
 				}
 				var roles = new PayrollSubmissionRoles(submitter, approver, manager);

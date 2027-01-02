@@ -27,6 +27,8 @@ public class SharedSchoolReadActivation_Tests(ShikshaMitraApiTestFactory factory
 	[InlineData(typeof(AcademicYearAppService), typeof(AcademicYearManager))]
 	[InlineData(typeof(AcademicYearAppService), typeof(IUserScopeAccessService))]
 	[InlineData(typeof(ISchoolIdentityAppService), typeof(SchoolIdentityDocumentService))]
+	[InlineData(typeof(ISchoolIdentityAppService), typeof(SchoolIdentityReadService))]
+	[InlineData(typeof(ISchoolIdentityAppService), typeof(IRepository<SchoolIdentityAsset, Guid>))]
 	[InlineData(typeof(ISchoolIdentityAppService), typeof(IRepository<SchoolIdentityRevision, Guid>))]
 	[InlineData(typeof(ISchoolIdentityAppService), typeof(IBlobContainer))]
 	public void Shared_read_activation_skips_unrelated_workflows(Type contract, Type unrelated)

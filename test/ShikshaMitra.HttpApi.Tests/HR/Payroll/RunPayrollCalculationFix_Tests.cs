@@ -42,8 +42,8 @@ public partial class RunPayrollApi_Tests
 		var services = scope.ServiceProvider;
 		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
 		var principal = new ClaimsPrincipal(new ClaimsIdentity([
-			new Claim(AbpClaimTypes.UserId, TestAuthHandler.TestUserId),
-			new Claim(AbpClaimTypes.UserName, TestAuthHandler.TestUserName),
+			new Claim(AbpClaimTypes.UserId, FinalizerId.ToString()),
+			new Claim(AbpClaimTypes.UserName, "payroll-finalizer"),
 			new Claim(AbpClaimTypes.Role, "admin"),
 			new Claim(AbpClaimTypes.TenantId, TestAuthHandler.TestTenantId)
 		], TestAuthHandler.SchemeName));
@@ -106,7 +106,8 @@ public partial class RunPayrollApi_Tests
 		preview.Readiness.BlockingIssues.ShouldContain(IssueCodes.PfWageBasisRequired);
 		var request = new { month = "2026-06", previewRunId = LastPreviewId("2026-06"), employeeIds = new[] { id } };
 		(await Client.PostAsJsonAsync(ReviewUrl, request)).EnsureSuccessStatusCode();
-		var rejected = await Client.PostAsJsonAsync(BaseUrl, request);
+		using var finalizer = CreateClientAs(FinalizerId);
+		using var rejected = await finalizer.PostAsJsonAsync(BaseUrl, request);
 		rejected.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 		(await rejected.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.PayrollBlockingIssuesBeforeLock);
 	}

@@ -29,6 +29,10 @@ public sealed class FamilySuggestionQueueInput
 	public Guid? DivisionId { get; set; }
 	public string? Scope { get; set; }
 	public string? Search { get; set; }
+	public DateTimeOffset? CreatedFrom { get; set; }
+	public DateTimeOffset? CreatedTo { get; set; }
+	public bool? HasFeedback { get; set; }
+	public bool IncludeItems { get; set; } = true;
 	public int SkipCount { get; set; }
 	public int MaxResultCount { get; set; } = 100;
 }
@@ -62,6 +66,11 @@ public sealed class AppointmentWorklistInput
 	public Guid? DivisionId { get; set; }
 	public string Status { get; set; } = "Pending";
 	public string? Search { get; set; }
+	public DateTimeOffset? CreatedFrom { get; set; }
+	public DateTimeOffset? CreatedTo { get; set; }
+	public DateTimeOffset? StartFrom { get; set; }
+	public DateTimeOffset? StartTo { get; set; }
+	public bool IncludeItems { get; set; } = true;
 	public int SkipCount { get; set; }
 	public int MaxResultCount { get; set; } = 10;
 }

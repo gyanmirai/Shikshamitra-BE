@@ -1,8 +1,10 @@
 using System;
 using System.Data;
+using System.Data.Common;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.DataProtection;
@@ -14,6 +16,7 @@ using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Authorization;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Threading;
 using Volo.Abp.Uow;
 
 namespace ShikshaMitra.Academic.ClassManagement.StudentElectiveAssignment;
@@ -38,7 +41,34 @@ public class StudentElectiveCorrectionAppService(
 		return prepared.Review;
 	}
 
-	public async Task ConfirmAsync(ConfirmStudentElectiveCorrectionInput input)
+	public Task ConfirmAsync(ConfirmStudentElectiveCorrectionInput input) => ExecuteWithSerializationRetryAsync(
+		() => ConfirmOnceAsync(input), LazyServiceProvider.LazyGetRequiredService<ICancellationTokenProvider>().Token);
+
+	internal static async Task ExecuteWithSerializationRetryAsync(Func<Task> transaction, CancellationToken cancellationToken)
+	{
+		for (var attempt = 1; ; attempt++)
+		{
+			cancellationToken.ThrowIfCancellationRequested();
+			try
+			{
+				await transaction();
+				return;
+			}
+			catch (Exception error) when (attempt < 4 && IsSerializationRollback(error))
+			{
+				await Task.Delay(Random.Shared.Next(25, 60) * attempt, cancellationToken);
+			}
+		}
+	}
+
+	private static bool IsSerializationRollback(Exception error)
+	{
+		for (Exception? cause = error; cause != null; cause = cause.InnerException)
+			if (cause is DbException { SqlState: "40001" }) return true;
+		return false;
+	}
+
+	private async Task ConfirmOnceAsync(ConfirmStudentElectiveCorrectionInput input)
 	{
 		using var unit = units.Begin(new AbpUnitOfWorkOptions { IsTransactional = true, IsolationLevel = IsolationLevel.Serializable }, requiresNew: true);
 		await RequireAdminAsync();

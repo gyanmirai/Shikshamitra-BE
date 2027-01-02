@@ -28,6 +28,7 @@ internal sealed record SchoolScheduleNotice(string Action, string Title, string?
 {
 	public List<string>? OccurrenceKeys { get; init; }
 	public string? DocumentLinks { get; init; }
+	public bool Private { get; init; }
 	public bool Superseded { get; init; }
 	public bool SupersededInPart { get; init; }
 	public List<SchoolScheduleDirectDelivery>? DirectDeliveries { get; init; }
@@ -68,6 +69,7 @@ public sealed class SchoolScheduleNotifications(IBackgroundJobManager jobs, Scho
 			format, primary.End.AddDays(form.AllDay ? -1 : 0), form.TimeZone, form.Private ? null : form.JoinLink, directEmail,
 			EmailFormat: emailFormat)
 		{
+			Private = form.Private,
 			OccurrenceKeys = dates.Select(date => date.Key).ToList(),
 			DocumentLinks = action != "Cancelled" ? DocumentLinks(primary) : null
 		};
@@ -82,7 +84,7 @@ public sealed class SchoolScheduleNotifications(IBackgroundJobManager jobs, Scho
 				if (due > now) revisions.Add(Add(new("Reminder", notificationTitle, date.Key, date.Start,
 					due, date.Start, null, channels, directInbox, form.Kind, TimeZone: form.TimeZone,
 					ActionLink: form.Private ? null : form.JoinLink, DirectEmail: directEmail)
-					{ DocumentLinks = DocumentLinks(date) }));
+					{ Private = form.Private, DocumentLinks = DocumentLinks(date) }));
 			}
 		}
 		if (revisions.Count > 0)
@@ -91,7 +93,7 @@ public sealed class SchoolScheduleNotifications(IBackgroundJobManager jobs, Scho
 		string? DocumentLinks(SchoolScheduleSlot date) => form.Private ? null : string.Join("\n", form.Attachments
 			.Select(file => (file.Name, Link: AnnouncementFormatRenderer.AbsoluteDocumentLink(configuration["App:ClientUrl"],
 				$"/api/communication/documents?schedule={entry.Id:D}&file={file.Id:D}&occurrence={Uri.EscapeDataString(date.Key)}")))
-			.Where(file => file.Link != null).Select(file => $"{file.Name}: {file.Link}"));
+			.Where(file => file.Link != null).Select(file => AnnouncementFormatRenderer.DocumentLine(file.Name, file.Link!)));
 
 		string Add(SchoolScheduleNotice notice)
 		{

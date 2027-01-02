@@ -17,6 +17,9 @@ namespace ShikshaMitra.Students.Records;
 public class StudentRecordReportAuthority(IUserScopeAccessService scopes, StudentRecordsAccessService access,
 	IPermissionChecker permissions, IRepository<StudentRecordsConfiguration, Guid> configurations) : ApplicationService, ITransientDependency
 {
+	internal Task<bool> CanExportAsync() =>
+		permissions.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.Records_Reports.Add);
+
 	public async Task EnsureAsync(string type)
 	{
 		await access.EnsureActiveActorAsync();

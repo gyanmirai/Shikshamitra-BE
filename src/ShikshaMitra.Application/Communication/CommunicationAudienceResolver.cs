@@ -411,7 +411,7 @@ public partial class CommunicationAudienceResolver(
 			return;
 		}
 
-		recipients.Add(CreateRecipient(
+		var recipient = CreateRecipient(
 			campaignId,
 			"ParentGuardian",
 			student.Id,
@@ -420,7 +420,11 @@ public partial class CommunicationAudienceResolver(
 			email,
 			contactNo,
 			"en",
-			true));
+			true);
+		recipient.SetProperty("GuardianDisplayName", fullName?.Trim() ?? string.Empty);
+		recipient.SetProperty("GuardianStudentName", studentName);
+		recipient.SetProperty("GuardianRelationship", relationship);
+		recipients.Add(recipient);
 	}
 
 	private static void AddUnsupportedAudienceIssues(

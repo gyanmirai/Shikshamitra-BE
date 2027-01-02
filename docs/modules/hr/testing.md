@@ -370,7 +370,7 @@ Only matching reviewers should appear and the larger role should add at most one
 | Fixture | Connection variable | Checks |
 |---|---|---|
 | `PayrollCombinedPostgres_Tests` | `PAYROLL_COMBINED_TEST_POSTGRES` | Two sections, unassigned staff classification, salary redaction, blocked direct lock and policy replacement, independent alternate approval, targeted returns, reviewer attribution, notification timing and exact finalization retry |
-| `PayrollSectionReviewPostgres_Tests` | `PAYROLL_SECTION_REVIEW_TEST_POSTGRES` | Section-only membership, scope, notices, override reason and issuance |
+| `PayrollSectionReviewPostgres_Tests` | `PAYROLL_SECTION_REVIEW_TEST_POSTGRES` | Section-only membership, scope, notices, independent finalization with and without an override reason, rollback and issuance |
 | `PayrollApprovalPostgres_Tests` | `PAYROLL_APPROVAL_TEST_POSTGRES` | Principal approval, rollback, replay and review sheet access |
 | `PayslipCorrectionApprovalApi_Tests` | `PAYROLL_CORRECTION_APPROVAL_TEST_POSTGRES` | Alternate assignment and persistence, pause, version conflicts, multi-section choices and correction independence |
 | `PayslipCorrectionAmounts_Tests` | `PAYROLL_CORRECTION_AMOUNTS_TEST_POSTGRES` | One-off amounts and TDS before and after payment, ESI recalculation, payroll expense and balance, access, retry and simultaneous payment |

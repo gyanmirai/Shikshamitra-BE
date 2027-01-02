@@ -43,6 +43,7 @@ public class TenantAuthorizationApi_Tests : ShikshaMitraApiTestBase
 	[InlineData("list", typeof(Tenant))]
 	[InlineData("branding", typeof(SchoolIdentityProfile))]
 	[InlineData("branding/logo", typeof(SchoolIdentityProfile))]
+	[InlineData("branding/logo?navigation=true", typeof(SchoolIdentityProfile))]
 	[InlineData("branding/banner", typeof(SchoolIdentityProfile))]
 	public async Task School_header_reads_live_data_without_the_full_application_model(string request, Type entity)
 	{
@@ -59,7 +60,7 @@ public class TenantAuthorizationApi_Tests : ShikshaMitraApiTestBase
 		{
 			OnModel = model =>
 			{
-				if (context.HttpContext?.Request.Path == path) models.Enqueue(model);
+				if (context.HttpContext?.Request.Path == path.Split('?')[0]) models.Enqueue(model);
 			}
 		};
 		using var response = await client.GetAsync(path);

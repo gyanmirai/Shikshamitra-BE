@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Extensions.DependencyInjection;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.RateLimiting;
@@ -123,7 +124,12 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 		Configure<Volo.Abp.BackgroundJobs.AbpBackgroundJobWorkerOptions>(options =>
 			options.AddDedicatedWorker("ShikshaMitra:AnnouncementEmail", typeof(Application.Communication.AnnouncementEmailDeliveryArgs),
 				typeof(Application.Communication.AnnouncementEmailBatchArgs)));
-		Configure<AbpAuditingOptions>(options => options.Contributors.Add(new Diagnostics.PublicEmployeeApplicationLogProtection()));
+		Configure<AbpAuditingOptions>(options =>
+		{
+			options.Contributors.Add(new Diagnostics.PublicEmployeeApplicationLogProtection());
+			options.AlwaysLogSelectors.Add(Diagnostics.DocumentAccessAudit.ShouldSaveAsync);
+			options.Contributors.Add(new Diagnostics.DocumentAccessAudit());
+		});
 		Configure<Volo.Abp.OpenIddict.AbpOpenIddictClaimsPrincipalOptions>(options =>
 			options.ClaimsPrincipalHandlers.Add<ShikshaMitra.Controllers.StudentPortalSessionClaimsHandler>());
 		services.AddHttpClient();
@@ -190,6 +196,13 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 		ConfigureCors(context, configuration, hostingEnvironment);
 
 		ConfigureFormOptions(context, configuration);
+		services.AddSingleton<ClamUploadScanner>();
+		services.AddTransient<UploadScanFilter>();
+		services.AddOptions<MvcOptions>().Configure<IHostEnvironment, IConfiguration>((options, env, settings) =>
+		{
+			if (UploadScanFilter.IsRequired(env.EnvironmentName, settings))
+				options.Filters.AddService<UploadScanFilter>();
+		});
 
 		ConfigureSwaggerServices(context, configuration);
 
@@ -534,6 +547,8 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 		context.Services.ConfigureApplicationCookie(options =>
 		{
 			ApiCookieAuthentication.Configure(options);
+			ApiCookieAuthentication.ConfigureSessionLifetime(options,
+				TimeSpan.FromHours(Math.Clamp(configuration.GetValue("Security:SessionMaxHours", 12), 1, 24)));
 			options.Cookie.SecurePolicy = allowInsecureLocalAuth
 				? CookieSecurePolicy.SameAsRequest
 				: CookieSecurePolicy.Always;
@@ -541,6 +556,7 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 				? SameSiteMode.Lax
 				: SameSiteMode.None;
 		});
+		context.Services.Configure<SecurityStampValidatorOptions>(options => options.ValidationInterval = TimeSpan.Zero);
 	}
 	private X509Certificate2 GetEncryptionCertificate(IWebHostEnvironment environment, IConfiguration config)
 	{
@@ -580,6 +596,7 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 			app.UseDeveloperExceptionPage();
 		}
 
+		app.UseMiddleware<ApiPrivacyMiddleware>();
 		app.UseAbpRequestLocalization();
 
 		if (!env.IsDevelopment())

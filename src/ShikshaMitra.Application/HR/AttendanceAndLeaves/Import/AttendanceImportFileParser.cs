@@ -60,13 +60,18 @@ internal static class AttendanceImportFileParser
 
 	private static List<AttendanceImportRawRow> ParseExcel(byte[] fileContent)
 	{
+		try
+		{
+			FileValidationService.ValidateDocumentFileSignature(fileContent, ".xlsx");
+		}
+		catch (BusinessException)
+		{
+			throw new BusinessException(HRErrorCodes.AttendanceImportMalformedFile);
+		}
 		using var stream = new MemoryStream(fileContent);
 		using var workbook = new XLWorkbook(stream);
 		var worksheet = workbook.Worksheets.FirstOrDefault()
 			?? throw new BusinessException(HRErrorCodes.AttendanceImportMalformedFile);
-		var usedRange = worksheet.RangeUsed()
-			?? throw new BusinessException(HRErrorCodes.AttendanceImportMalformedFile);
-
 		var headerRow = worksheet.Row(1);
 		var lastHeaderCell = headerRow.LastCellUsed()
 			?? throw new BusinessException(HRErrorCodes.AttendanceImportMalformedFile);
@@ -78,12 +83,11 @@ internal static class AttendanceImportFileParser
 		var headerIndex = AttendanceImportHeaderMap.Build(headers);
 		var result = new List<AttendanceImportRawRow>();
 
-		for (var rowNumber = 2; rowNumber <= usedRange.LastRow().RowNumber(); rowNumber++)
+		foreach (var row in worksheet.RowsUsed().Where(row => row.RowNumber() > 1).OrderBy(row => row.RowNumber()))
 		{
-			var row = worksheet.Row(rowNumber);
 			var rawRow = new AttendanceImportRawRow
 			{
-				RowNumber = rowNumber,
+				RowNumber = row.RowNumber(),
 				AttendanceDate = AttendanceImportHeaderMap.GetCellText(row, headerIndex, AttendanceDateHeader),
 				EmployeeCode = AttendanceImportHeaderMap.GetCellText(row, headerIndex, EmployeeCodeHeader),
 				TimeIn = AttendanceImportHeaderMap.GetCellText(row, headerIndex, TimeInHeader),

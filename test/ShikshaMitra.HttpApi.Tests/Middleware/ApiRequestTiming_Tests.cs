@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics.Metrics;
 using System.Net;
+using System.Net.Http;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
@@ -87,6 +88,8 @@ public class ApiRequestTiming_Tests
 		Record<IBookAppService>();
 		Record<ILibraryMemberAppService>();
 		Record<IAttendanceRegisterAppService>();
+		Record<AttendanceRegisterTimingReader>();
+		Record<ITakeAttendanceAppService>();
 		Record<INotificationInboxAppService>();
 		Record<IPayrollPreviewRunAppService>();
 		Record<IHrReportingWorkspaceAppService>();
@@ -106,6 +109,7 @@ public class ApiRequestTiming_Tests
 		{
 			typeof(AcademicYearAppService), typeof(UserScopeAppService), typeof(IAttendanceRegisterAppService),
 			typeof(ILibraryDashboardAppService), typeof(IBookAppService), typeof(ILibraryMemberAppService),
+			typeof(AttendanceRegisterTimingReader),
 			typeof(INotificationInboxAppService), typeof(IPayrollPreviewRunAppService),
 			typeof(IHrReportingWorkspaceAppService), typeof(IHrTableExportAppService), typeof(IAdmissionInquiryAppService)
 		});
@@ -134,7 +138,6 @@ public class ApiRequestTiming_Tests
 		var templates = Substitute.For<ISalaryTemplateAppService, IDisposable>();
 		var configuration = Substitute.For<IEsiConfigurationAppService, IDisposable>();
 		var impact = Substitute.For<IEsiStatutoryAppService, IDisposable>();
-		var attendance = Substitute.For<ITakeAttendanceAppService, IDisposable>();
 		var settings = Substitute.For<SettingManagementDbContext>(new DbContextOptionsBuilder<SettingManagementDbContext>().UseNpgsql().Options);
 		var access = Substitute.For<AccessReadDbContext>(new DbContextOptionsBuilder<AccessReadDbContext>().UseNpgsql().Options);
 		var dbOptions = new DbContextOptionsBuilder<ShikshaMitraDbContext>().UseNpgsql().Options;
@@ -221,7 +224,6 @@ public class ApiRequestTiming_Tests
 			.AddScoped(_ => templates)
 			.AddScoped(_ => configuration)
 			.AddScoped(_ => impact)
-			.AddScoped(_ => attendance)
 			.AddScoped<IAttendanceRegisterAppService>(_ => register)
 			.AddScoped<IPayrollPreviewRunAppService>(_ =>
 			{
@@ -318,7 +320,7 @@ public class ApiRequestTiming_Tests
 		inquiries.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
 		applications.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
 		var staffServices = new object[] { history, activation, options, profile, coverage, rules,
-			staff, templates, configuration, impact, attendance };
+			staff, templates, configuration, impact };
 		foreach (var service in staffServices)
 			service.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
 		Received.InOrder(() =>
@@ -338,7 +340,6 @@ public class ApiRequestTiming_Tests
 			((IDisposable)templates).Dispose();
 			((IDisposable)configuration).Dispose();
 			((IDisposable)impact).Dispose();
-			((IDisposable)attendance).Dispose();
 			if (Environment.ProcessorCount > 1)
 			{
 				((IDisposable)inbox).Dispose();
@@ -568,6 +569,40 @@ public class ApiRequestTiming_Tests
 			logger.Messages[0].ShouldNotContain("private-");
 			using var second = await client.GetAsync("/api/other");
 			logger.Messages[1].ShouldContain("PgPhysicalOpens=0 PgPhysicalOpenMs=0 PgPoolWaits=0 PgPoolWaitMs=0");
+		}
+		finally
+		{
+			await observer.StopAsync(CancellationToken.None);
+		}
+	}
+
+	[Theory]
+	[InlineData(true, "GET", "/api/hr/attendance/register/grouped", true)]
+	[InlineData(false, "GET", "/api/hr/attendance/register/grouped", false)]
+	[InlineData(true, "POST", "/api/hr/attendance/register/grouped", false)]
+	[InlineData(true, "GET", "/api/hr/attendance/register", false)]
+	public async Task Register_timings_require_diagnostics_and_exact_read(bool enabled, string method, string path, bool expected)
+	{
+		var observer = new ApiRequestTimingObserver();
+		await observer.StartAsync(CancellationToken.None);
+		try
+		{
+			using var server = CreateServer(new RecordingLogger(), async context =>
+			{
+				RegisterReadDiagnostics.Mark(RegisterPhase.Entry);
+				await Task.Yield();
+				RegisterReadDiagnostics.Mark(RegisterPhase.Calendar);
+				RegisterReadDiagnostics.Mark(RegisterPhase.Calendar);
+				await context.Response.WriteAsync("ok");
+			}, includePhases: enabled);
+			using var client = server.CreateClient();
+			using var request = new HttpRequestMessage(new HttpMethod(method), path + "?employeeId=private-value");
+			using var response = await client.SendAsync(request);
+			var metrics = string.Join(",", response.Headers.GetValues("Server-Timing"));
+			metrics.Contains("att-entry;dur=").ShouldBe(expected);
+			metrics.Split("att-calendar;dur=").Length.ShouldBe(expected ? 2 : 1);
+			metrics.ShouldNotContain("att-punches");
+			metrics.ShouldNotContain("private-value");
 		}
 		finally
 		{

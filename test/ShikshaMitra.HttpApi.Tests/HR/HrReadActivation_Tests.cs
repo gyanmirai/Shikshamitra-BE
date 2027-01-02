@@ -10,6 +10,7 @@ using ShikshaMitra.Academic.Curriculum;
 using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.Controllers.HR.Payroll;
 using ShikshaMitra.HR.AttendanceAndLeaves;
+using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
 using ShikshaMitra.HR.AttendanceAndLeaves.LeaveManagementInfo;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
@@ -34,6 +35,7 @@ using ShikshaMitra.HR.WorkShifts;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Students.Attendance;
 using ShikshaMitra.Students.Notifications;
+using ShikshaMitra.TenantSettings.EducationBoards;
 using Volo.Abp.Authorization;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.MultiTenancy;
@@ -62,7 +64,11 @@ public class HrReadActivation_Tests(ShikshaMitraApiTestFactory factory)
 	[InlineData(typeof(IHRDashboardAppService), typeof(IRepository<PayrollPolicy, Guid>))]
 	[InlineData(typeof(IHRDashboardAppService), typeof(IRepository<WorkCalendarPolicy, Guid>))]
 	[InlineData(typeof(IHRDashboardAppService), typeof(IRepository<EmployeeApplication, Guid>))]
+	[InlineData(typeof(IAttendanceRegisterAppService), typeof(IRepository<EducationMediumStage, Guid>))]
+	[InlineData(typeof(IAttendanceRegisterAppService), typeof(HrUserScopeAccessService))]
+	[InlineData(typeof(IAttendanceRegisterAppService), typeof(HrEmployeeScopeQueryService))]
 	[InlineData(typeof(ITakeAttendanceAppService), typeof(TakeAttendanceSaveWorkflow))]
+	[InlineData(typeof(ITakeAttendanceAppService), typeof(HrPolicyResolver))]
 	[InlineData(typeof(Setup.IHrSetupReadinessAppService), typeof(Setup.HrSetupPolicyReadinessReader))]
 	[InlineData(typeof(Setup.IHrSetupReadinessAppService), typeof(Setup.HrSetupPayrollReadinessReader))]
 	[InlineData(typeof(IHrDeliveryAppService), typeof(HrDeliveryRetryService))]

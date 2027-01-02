@@ -741,7 +741,7 @@ public partial class SchoolScheduleAppService(IRepository<SchoolSchedule, Guid> 
 		var requestedFields = form.Private ? [] : AnnouncementFormatRenderer.ReferencedRecipientFields(
 			new[] { form.InboxFormat, form.EmailFormat }.OfType<AnnouncementChannelFormatDto>()
 				.Where(format => form.Channels.Contains(format.Channel)));
-		if (!form.Private) requestedFields.UnionWith(["student_gr_number", "student_class", "student_division"]);
+		if (!form.Private) requestedFields.UnionWith(["student_name", "student_gr_number", "student_class", "student_division"]);
 		if (form.AudienceMode is not (null or "AutoGroup" or "CustomGroup") || form.People.Count > 100 || form.GroupIds.Count > 50 ||
 			form.People.Any(item => item.Kind is not ("Student" or "Parents" or "Staff") || item.Id == Guid.Empty))
 			throw SchoolScheduleRecurrence.Invalid("Choose a valid group or named invitees.");

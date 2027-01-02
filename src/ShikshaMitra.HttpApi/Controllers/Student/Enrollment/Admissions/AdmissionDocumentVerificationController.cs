@@ -35,6 +35,7 @@ public class AdmissionDocumentVerificationController(IAdmissionDocumentVerificat
 	public async Task<Result<AdmissionDocumentVerificationDto>> RecordPhysicalReceiptAsync(Guid applicationId, Guid stageInstanceId, string code, AdmissionDocumentActionInput input) => Result.Success(await service.RecordPhysicalReceiptAsync(applicationId, stageInstanceId, code, input));
 	[HttpPost("evidence/{evidenceId:guid}/review"), Authorize(Permissions.Review)]
 	public async Task<Result<AdmissionDocumentVerificationDto>> ReviewAsync(Guid evidenceId, AdmissionDocumentReviewInput input) => Result.Success(await service.ReviewAsync(evidenceId, input));
+	[Volo.Abp.Auditing.Audited]
 	[HttpGet("evidence/{evidenceId:guid}/download"), Authorize(Permissions.Download)]
 	public async Task<IActionResult> DownloadAsync(Guid evidenceId)
 	{

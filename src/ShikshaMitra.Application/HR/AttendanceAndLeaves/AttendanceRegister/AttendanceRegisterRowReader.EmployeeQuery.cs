@@ -14,13 +14,19 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
 public partial class AttendanceRegisterRowReader
 {
-	private async Task<List<EmployeeProjection>> BuildFilteredEmployeesAsync(
+	private async Task<(List<EmployeeProjection> Employees, Dictionary<Guid, string>? YearStageNames)> BuildFilteredEmployeesAsync(
 		GetAttendanceRegisterInput input,
 		DateOnly startDate,
 		DateOnly endDate,
 		UserScopeContext scope)
 	{
-		var employees = await LoadFilteredEmployeesAsync(input, startDate, endDate, scope, input.AcademicYearId);
+		// Use the same visible parent chain for a school-wide summary and its employee expansion.
+		// Keep the assignment order and apply the year when selecting display IDs.
+		var displayYear = input is GetGroupedAttendanceRegisterInput { EducationMediumStageId: null } grouped
+			&& (!grouped.IncludeDays || grouped.EmployeeId.HasValue)
+			&& HrUserScopeAccess.HasHrWideAccess(scope) ? input.AcademicYearId : null;
+		var roster = displayYear.HasValue ? await employeeAttendanceRepository.GetRegisterRosterAsync() : default;
+		var employees = await LoadFilteredEmployeesAsync(input, startDate, endDate, scope, input.AcademicYearId, roster.Employees);
 		if (employees.Count == 0 && ShouldRetryExplicitEmployeeWithoutAcademicYear(input))
 		{
 			employees = await LoadFilteredEmployeesAsync(input, startDate, endDate, scope, academicYearId: null);
@@ -28,25 +34,30 @@ public partial class AttendanceRegisterRowReader
 
 		if (employees.Count == 0)
 		{
-			return employees;
+			return (employees, null);
 		}
 
 		var employeeIds = employees.Select(x => x.EmployeeId).ToList();
-		// For school-wide summaries the year limits display stages, not the roster.
-		// Keep the assignment order and apply the year when selecting display IDs.
-		var summaryYear = input is GetGroupedAttendanceRegisterInput { IncludeDays: false, EducationMediumStageId: null }
-			&& HrUserScopeAccess.HasHrWideAccess(scope) ? input.AcademicYearId : null;
-		var stageLookup = await hrEmployeeScopeQueryService.BuildEmployeeStageLookupAsync(
-			employeeIds, summaryYear.HasValue ? null : input.AcademicYearId);
+		var stageLookup = displayYear.HasValue
+			? HrEmployeeScopeQueryService.ToStageLookup(await asyncExecuter.ToListAsync(
+				HrEmployeeScopeQueryService.StageRows(roster.Assignments, employeeIds)))
+			: await hrEmployeeScopeQueryService.Value.BuildEmployeeStageLookupAsync(employeeIds, input.AcademicYearId);
+		Dictionary<Guid, string>? yearStageNames = null;
 		HashSet<Guid> displayStageIds;
 		if (input.EducationMediumStageId is Guid requestedStage)
 			displayStageIds = [requestedStage];
 		else
 		{
 			var assignedIds = stageLookup.Values.SelectMany(stages => stages).Distinct().ToList();
-			displayStageIds = summaryYear is Guid year
-				? await Lookups.GetYearStageIdsAsync(assignedIds, year)
-				: await hrEmployeeScopeQueryService.ResolveAccessibleDisplayStagesAsync(assignedIds, scope);
+			if (displayYear is Guid year)
+			{
+				// This request already needs the visible stages. Read labels with their IDs
+				// so mapping the page needs no second stage query.
+				yearStageNames = await Lookups.GetYearStagesAsync(assignedIds, year);
+				displayStageIds = yearStageNames.Keys.ToHashSet();
+			}
+			else
+				displayStageIds = await hrEmployeeScopeQueryService.Value.ResolveAccessibleDisplayStagesAsync(assignedIds, scope);
 		}
 		if (input.EducationMediumStageIds.Count > 0)
 		{
@@ -64,9 +75,9 @@ public partial class AttendanceRegisterRowReader
 				stages.Select(stageId => (Guid?) stageId).FirstOrDefault();
 		}
 
-		return input.EducationMediumStageIds.Count == 0
-			? employees
-			: employees.Where(x => x.AssignedStageIds.Count > 0).ToList();
+		if (input.EducationMediumStageIds.Count > 0)
+			employees = employees.Where(x => x.AssignedStageIds.Count > 0).ToList();
+		return (employees, yearStageNames);
 	}
 
 	private async Task<List<EmployeeProjection>> LoadFilteredEmployeesAsync(
@@ -74,24 +85,27 @@ public partial class AttendanceRegisterRowReader
 		DateOnly startDate,
 		DateOnly endDate,
 		UserScopeContext scope,
-		Guid? academicYearId)
+		Guid? academicYearId,
+		IQueryable<Employee>? schoolEmployees = null)
 	{
-		var employeeQuery = await hrEmployeeScopeQueryService.BuildScopedEmployeeQueryAsync(
-			scope,
-			new HrEmployeeScopeOptions
-			{
-				AcademicYearId = academicYearId,
-				EducationMediumStageId = input.EducationMediumStageId,
-				ActiveOnOrAfter = startDate,
-				JoinedOnOrBefore = endDate,
-				TreatNullStatusAsActive = true,
-				IncludeUnassignedEmployeesWhenAcademicYearScoped =
-					academicYearId.HasValue && !input.EducationMediumStageId.HasValue
-			});
-
-		if (input.EmployeeId.HasValue)
+		var options = new HrEmployeeScopeOptions
 		{
-			employeeQuery = employeeQuery.Where(x => x.Id == input.EmployeeId);
+			AcademicYearId = academicYearId,
+			EducationMediumStageId = input.EducationMediumStageId,
+			ActiveOnOrAfter = startDate,
+			JoinedOnOrBefore = endDate,
+			TreatNullStatusAsActive = true,
+			IncludeUnassignedEmployeesWhenAcademicYearScoped =
+				academicYearId.HasValue && !input.EducationMediumStageId.HasValue
+		};
+		// The validated school-wide roster includes unassigned staff. The year only filters display stages.
+		var employeeQuery = schoolEmployees != null
+			? HrEmployeeScopedQueryBuilder.ApplyLifecycleFilter(schoolEmployees, options)
+			: await hrEmployeeScopeQueryService.Value.BuildScopedEmployeeQueryAsync(scope, options);
+
+		if (input.EmployeeId is Guid employeeId)
+		{
+			employeeQuery = ForEmployee(employeeQuery, employeeId);
 		}
 		if (input.EmployeeGroup.HasValue)
 		{
@@ -116,6 +130,9 @@ public partial class AttendanceRegisterRowReader
 
 		return await asyncExecuter.ToListAsync(ProjectEmployees(employeeQuery));
 	}
+
+	internal static IQueryable<Employee> ForEmployee(IQueryable<Employee> employees, Guid employeeId) =>
+		employees.Where(x => x.Id == employeeId);
 
 	internal static IQueryable<EmployeeProjection> ProjectEmployees(IQueryable<Employee> employeeQuery) =>
 		employeeQuery.Select(x => new EmployeeProjection

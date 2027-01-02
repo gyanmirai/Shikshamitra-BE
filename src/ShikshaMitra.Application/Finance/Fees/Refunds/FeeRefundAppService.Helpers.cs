@@ -261,21 +261,33 @@ public partial class FeeRefundAppService
 	private sealed class RefundActionCheckCache
 	{
 		public Dictionary<string, bool> Grants { get; } = new(StringComparer.Ordinal);
-		public HashSet<Guid>? ReviewableIds { get; init; }
+		public Dictionary<Guid, bool> CanDecide { get; init; } = [];
 	}
 
 	private bool IsRefundRequester(FeeRefundRequest request) =>
 		CurrentUser.Id is Guid actorId && (request.CreatorId ?? request.SubmittedByUserId) == actorId;
 
-	private async Task<bool> IsRefundReviewableAsync(FeeRefundRequest request, RefundActionCheckCache? cache = null) =>
-		cache?.ReviewableIds?.Contains(request.Id) ??
-		await AsyncExecuter.AnyAsync((await GetReviewableRefundIdsAsync(request.AcademicYearId)).Where(id => id == request.Id));
+	private sealed class RefundReviewAccess
+	{
+		public Guid Id { get; init; }
+		public bool CanDecide { get; init; }
+	}
+
+	private async Task<RefundReviewAccess?> GetRefundReviewAccessAsync(FeeRefundRequest request) =>
+		await AsyncExecuter.FirstOrDefaultAsync((await GetRefundReviewAccessQueryAsync(request.AcademicYearId))
+			.Where(access => access.Id == request.Id));
 
 	private async Task FilterAvailableActionsAsync(FeeRefundRequest request, FeeRefundRequestDto dto,
 		RefundActionCheckCache? cache = null)
 	{
-		bool? reviewable = null;
-		async Task<bool> ReviewableAsync() => reviewable ??= await IsRefundReviewableAsync(request, cache);
+		Task<RefundReviewAccess?>? access = null;
+		async Task<bool> AllowedAsync(bool decision)
+		{
+			if (cache != null)
+				return cache.CanDecide.TryGetValue(request.Id, out var canDecide) && (!decision || canDecide);
+			var result = await (access ??= GetRefundReviewAccessAsync(request));
+			return result != null && (!decision || result.CanDecide);
+		}
 
 		async Task<bool> GrantedAsync(string permission)
 		{
@@ -308,13 +320,13 @@ public partial class FeeRefundAppService
 			if (!required.TryGetValue(action, out var permission) ||
 				!await GrantedAsync(permission)) continue;
 			if (action == "edit" && (!request.CanEdit ||
-				(request.WorkflowVersion == 1 && !IsRefundRequester(request) && !await ReviewableAsync()))) continue;
+				(request.WorkflowVersion == 1 && !IsRefundRequester(request) && !await AllowedAsync(decision: false)))) continue;
 			if (action == "approve" && request.WorkflowVersion == 1 &&
 				(request.RequestOrigin == FeeRefundRequest.ParentOrigin
 					? !dto.AllowedPayoutMethods.Any(method => method != "Cash")
 					: request.RefundMethod == "Cash") &&
 				!await GrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Process)) continue;
-			if ((action is "approve" or "reject" or "startReview") && !await ReviewableAsync()) continue;
+			if ((action is "approve" or "reject" or "startReview") && !await AllowedAsync(decision: true)) continue;
 			if ((action == "confirmPayout" || action == "failPayout") &&
 				request.Settlements.LastOrDefault()?.InitiatedByUserId == CurrentUser.Id &&
 				(action == "failPayout" || request.RefundMethod != "Cash")) continue;
@@ -364,7 +376,7 @@ public partial class FeeRefundAppService
             .Select(request => request.Id);
     }
 
-	internal async Task<IQueryable<Guid>> GetReviewableRefundIdsAsync(Guid? academicYearId)
+	private async Task<IQueryable<RefundReviewAccess>> GetRefundReviewAccessQueryAsync(Guid? academicYearId)
 	{
 		var canApprove = await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Approve);
 		var canReject = await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Reject);
@@ -372,7 +384,7 @@ public partial class FeeRefundAppService
 		var requests = (await feeRefundRepository.GetQueryableAsync()).Where(request =>
 			request.TenantId == CurrentTenant.Id && (!academicYearId.HasValue || request.AcademicYearId == academicYearId.Value));
 		if (!canApprove && !canReject && !canStart)
-			return requests.Where(_ => false).Select(request => request.Id);
+			return requests.Where(_ => false).Select(request => new RefundReviewAccess { Id = request.Id });
 
 		var canProcess = canApprove && await AuthorizationService.IsGrantedAsync(
 			ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Process);
@@ -398,13 +410,19 @@ public partial class FeeRefundAppService
 				 familyReceipts.Any(entry => entry.EntityId == request.Id && entry.AcademicYearId == request.AcademicYearId &&
 					entry.ActorUserId == (request.CreatorId ?? request.SubmittedByUserId))));
 		}
-		return requests.Select(request => request.Id);
+		var editedIds = await financeAuditWriter.GetEditedRefundIdsAsync(scope.ActorId);
+		return requests.Select(request => new RefundReviewAccess
+		{
+			Id = request.Id,
+			CanDecide = request.SubmittedByUserId != scope.ActorId && !editedIds.Contains(request.Id)
+		});
 	}
 
 	internal async Task<int> CountReviewableRefundsAsync(Guid academicYearId,
 		(DateTime StartUtc, DateTime EndUtc)? period = null)
 	{
-		var reviewable = await GetReviewableRefundIdsAsync(academicYearId);
+		var reviewable = (await GetRefundReviewAccessQueryAsync(academicYearId))
+			.Where(access => access.CanDecide).Select(access => access.Id);
 		var visible = await GetVisibleRefundRequestIdsAsync(academicYearId);
 		var external = await ExternalRefundAccess.GetReadableRequestIdsAsync();
 		var requests = await feeRefundRepository.GetQueryableAsync();

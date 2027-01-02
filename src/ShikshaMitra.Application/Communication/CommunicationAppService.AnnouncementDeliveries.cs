@@ -102,7 +102,8 @@ public partial class CommunicationAppService
 		var byStudent = placements.ToDictionary(row => row.Id);
 		var items = rows.Select(row => new AnnouncementDeliveryRowDto
 		{
-			Id = row.Attempt.Id, RecipientName = row.Recipient?.DisplayName ?? "Unavailable recipient",
+			Id = row.Attempt.Id, RecipientName = row.Recipient == null ? "Unavailable recipient" : RecipientPresentation.For(row.Recipient).Name,
+			StudentName = row.Recipient == null ? null : RecipientPresentation.For(row.Recipient).StudentName,
 			RecipientType = row.Recipient?.RecipientType ?? "Unknown",
 			GrNumber = row.Recipient?.GetProperty<string>("AnnouncementGrNumber") ?? byStudent.GetValueOrDefault(row.Recipient?.RecipientId ?? Guid.Empty)?.GrNumber ??
 				byStudent.GetValueOrDefault(row.Recipient?.RecipientId ?? Guid.Empty)?.GrNo?.ToString(System.Globalization.CultureInfo.InvariantCulture),
@@ -178,12 +179,14 @@ public partial class CommunicationAppService
 			var documents = attempt.Channel == CommunicationChannelType.Email
 				? Deserialize(campaign.AttachmentsJson, new List<CommunicationAttachmentDto>()) : [];
 			var includeDocuments = documents.Count > 0;
-			var rendered = formats == null && !inbox ? null : AnnouncementFormatRenderer.Render(attempt.Channel,
+			var documentLinks = AnnouncementDocumentLinks(documents);
+			var rendered = formats == null && !inbox && attempt.Channel != CommunicationChannelType.Email ? null : AnnouncementFormatRenderer.Render(attempt.Channel,
 				formats?.Find(format => format.Channel == attempt.Channel),
 				new AnnouncementFormatValues(campaign.Title, AnnouncementFormatRenderer.PlainMessage(campaign.Body),
 					NormalizeAnnouncementLink(campaign.LinkUrl), campaign.ScheduledAt, campaign.DueAt, recipient.DisplayName,
 					AnnouncementSchoolTimeZone, recipient.RecipientType, recipient.RecipientId,
-					resolution.AnnouncementFields.GetValueOrDefault(recipient.Id), includeDocuments, AnnouncementDocumentLinks(documents)), preview: false, requireContent: true);
+					resolution.AnnouncementFields.GetValueOrDefault(recipient.Id), includeDocuments, documentLinks,
+					RecipientPresentation.For(recipient)), preview: false, requireContent: true);
 			if (rendered?.Errors.Count > 0) continue;
 			var gateway = inbox ? null : GetGateway(attempt.Channel, provider!.ProviderName);
 			if (gateway is QueueOnlyCommunicationChannelGateway) continue;
@@ -202,8 +205,12 @@ public partial class CommunicationAppService
 			{
 				CampaignId = id, RecipientSnapshotId = snapshot.Id, Channel = attempt.Channel,
 				ProviderName = attempt.ProviderName, Destination = destination,
-				Subject = rendered?.Subject ?? campaign.Subject ?? campaign.Title,
-				Body = rendered?.Body ?? AnnouncementFormatRenderer.AppendDocumentLinks(campaign.Body, AnnouncementDocumentLinks(documents)), LinkUrl = rendered == null ? campaign.LinkUrl : null,
+				Subject = (formats == null && attempt.Channel == CommunicationChannelType.Email ? campaign.Subject : rendered?.Subject)
+					?? campaign.Subject ?? campaign.Title,
+				Body = rendered?.Body ?? AnnouncementFormatRenderer.AppendDocumentLinks(campaign.Body, documentLinks), LinkUrl = rendered == null ? campaign.LinkUrl : null,
+				HtmlBody = attempt.Channel == CommunicationChannelType.Email && rendered != null
+					? AnnouncementFormatRenderer.EmailHtml(formats == null && NormalizeAnnouncementLink(campaign.LinkUrl) is { } link
+						? rendered.Body + "\n\n" + link : rendered.Body, documentLinks) : null,
 				LanguageCode = recipient.PreferredLanguageCode, AttemptNumber = attempt.AttemptNumber
 			};
 			var result = inbox ? await AnnouncementInbox.SendAsync(campaign, account!, rendered!) :

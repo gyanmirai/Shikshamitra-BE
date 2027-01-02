@@ -233,15 +233,18 @@ public class AttendanceRegisterLookupPerformance_Tests(ITestOutputHelper output)
 		return repository;
 	}
 
-	[Fact]
-	public void Summary_counts_each_locked_date_once_when_payroll_day_locks_and_holidays_overlap()
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void Summary_counts_each_locked_date_once_when_payroll_day_locks_and_holidays_overlap(bool shared)
 	{
 		var id = Guid.NewGuid();
 		var days = Enumerable.Range(0, 6).Select(new DateOnly(2028, 2, 28).AddDays).ToList();
 		var holiday = new RegisterCalendarDay(new HolidayInfo("Closed"), null, false, null);
 		var summaries = new RegisterSummaries(
 			new() { [id] = new EmployeeProjection { EmployeeId = id } }, days,
-			new() { [(id, days[1])] = holiday, [(id, days[2])] = holiday, [(id, days[3])] = holiday });
+			shared ? [] : new() { [(id, days[1])] = holiday, [(id, days[2])] = holiday, [(id, days[3])] = holiday },
+			shared ? days.Skip(1).Take(3).ToDictionary(date => date, _ => "Closed") : null);
 
 		// Feb 28 and 29 are payroll locked. Mar 1 overlaps a day lock, Mar 2 is
 		// a holiday only and Mar 3 is day locked. Mar 4 is editable.

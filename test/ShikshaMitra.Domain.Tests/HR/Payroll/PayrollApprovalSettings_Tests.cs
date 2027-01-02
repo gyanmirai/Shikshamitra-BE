@@ -8,6 +8,42 @@ namespace ShikshaMitra.HR.Payroll;
 
 public class PayrollApprovalSettings_Tests
 {
+	[Theory]
+	[InlineData(true, true)]
+	[InlineData(true, false)]
+	[InlineData(false, true)]
+	public void Self_assigned_or_legacy_self_finalization_batches_can_only_be_withdrawn_from_finalization(
+		bool selfAssigned, bool legacyFlag)
+	{
+		var submitter = Guid.NewGuid();
+		var approver = selfAssigned ? submitter : Guid.NewGuid();
+		var batch = Batch(submitter, approver, legacyFlag);
+		Should.Throw<BusinessException>(() => batch.Resolve(1, PayrollSubmission.Finalized,
+			DateTime.UtcNow, "finalize", approver)).Code.ShouldBe("PAYROLL_APPROVER_UNAVAILABLE");
+		batch.State.ShouldBe(PayrollSubmission.Pending);
+		batch.Resolve(1, PayrollSubmission.Withdrawn, DateTime.UtcNow, "withdraw", submitter);
+		batch.State.ShouldBe(PayrollSubmission.Withdrawn);
+	}
+
+	[Fact]
+	public void Only_the_assigned_independent_approver_can_finalize_once()
+	{
+		var submitter = Guid.NewGuid();
+		var approver = Guid.NewGuid();
+		var batch = Batch(submitter, approver, false);
+		foreach (var actor in new Guid?[] { null, Guid.Empty, submitter, Guid.NewGuid() })
+			Should.Throw<BusinessException>(() => batch.Resolve(1, PayrollSubmission.Finalized,
+				DateTime.UtcNow, "finalize", actor)).Code.ShouldBe("PAYROLL_APPROVER_UNAVAILABLE");
+		batch.Resolve(1, PayrollSubmission.Finalized, DateTime.UtcNow, "finalize", approver);
+		batch.State.ShouldBe(PayrollSubmission.Finalized);
+		Should.Throw<BusinessException>(() => batch.Resolve(1, PayrollSubmission.Finalized,
+			DateTime.UtcNow, "finalize", approver)).Code.ShouldBe("PAYROLL_SUBMISSION_VERSION_CONFLICT");
+	}
+
+	private static PayrollSubmission Batch(Guid submitter, Guid approver, bool self) =>
+		new(Guid.NewGuid(), Guid.NewGuid(), null, "2026-12", Guid.NewGuid(), Guid.NewGuid(), submitter,
+			approver, self, 1, null, 500m, 1, DateTime.UtcNow);
+
 	private static readonly string Routes = $$"""[{"StageId":"{{Guid.NewGuid()}}","RoleId":"{{Guid.NewGuid()}}"}]""";
 
 	[Fact]

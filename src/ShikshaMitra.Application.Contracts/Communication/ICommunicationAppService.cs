@@ -9,7 +9,8 @@ namespace ShikshaMitra.Communication;
 public interface ICommunicationAppService : IApplicationService
 {
 	Task<CommunicationDashboardDto> GetDashboardAsync(Guid? academicYearId = null);
-	Task<CommunicationDeliveryPerformanceDto> GetDeliveryPerformanceAsync(Guid academicYearId);
+	Task<CommunicationDeliveryPerformanceDto> GetDeliveryPerformanceAsync(Guid academicYearId, DateOnly? fromDate = null, DateOnly? toDate = null);
+	Task<AnnouncementDashboardDto> GetAnnouncementDashboardAsync(Guid academicYearId, DateOnly? fromDate = null, DateOnly? toDate = null);
 
 	Task<PagedResultDto<CommunicationCampaignDto>> GetCampaignsAsync(GetCommunicationCampaignListRequestDto input);
 	Task<AnnouncementWorklistResult> GetAnnouncementWorklistAsync(AnnouncementWorklistRequest input);

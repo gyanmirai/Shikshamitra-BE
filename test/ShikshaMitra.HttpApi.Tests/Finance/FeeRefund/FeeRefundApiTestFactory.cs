@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.AspNetCore.TestHost;
+using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.Seeders;
 using ShikshaMitra.Finance.Fees.Receipts;
 using ShikshaMitra.EntityFrameworkCore.Finance.Fees.Receipts;
@@ -53,6 +54,34 @@ internal static class FeeRefundTestDatabase
                 throw new InvalidOperationException(Requirement);
             return connection.ConnectionString;
         }
+    }
+}
+
+public sealed class RefundSchemaFactAttribute : FactAttribute
+{
+    public RefundSchemaFactAttribute()
+    {
+        if (Environment.GetEnvironmentVariable("SHIKSHAMITRA_REFUND_MIGRATE_EMPTY") != "1")
+            Skip = "Requires an empty local refund security database and a separate test process.";
+    }
+}
+
+public sealed class FeeRefundSchema_Tests
+{
+    [RefundSchemaFact]
+    public async System.Threading.Tasks.Task Migrations_create_the_refund_schema_from_an_empty_database()
+    {
+        var connectionString = FeeRefundTestDatabase.ConnectionString;
+        var settings = new Npgsql.NpgsqlConnectionStringBuilder(connectionString);
+        Assert.Equal("127.0.0.1", settings.Host);
+        Assert.Equal("refund_workflow_test_security", settings.Database);
+        ShikshaMitraEfCoreEntityExtensionMappings.Configure();
+        await using var db = new ShikshaMitraDbContext(
+            new DbContextOptionsBuilder<ShikshaMitraDbContext>().UseNpgsql(connectionString).Options);
+        Assert.False(await db.Database.SqlQueryRaw<bool>(
+            "SELECT EXISTS (SELECT FROM pg_catalog.pg_tables WHERE schemaname NOT IN ('pg_catalog','information_schema')) AS \"Value\"").SingleAsync());
+        await db.Database.MigrateAsync();
+        Assert.Empty(await db.Database.GetPendingMigrationsAsync());
     }
 }
 

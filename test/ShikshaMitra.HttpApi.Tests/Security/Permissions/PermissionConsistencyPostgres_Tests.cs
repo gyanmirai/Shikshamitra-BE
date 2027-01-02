@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.EntityFrameworkCore;
+using ShikshaMitra.EntityFrameworkCore.HostTenants;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Seeders;
 using ShikshaMitra.Security.UserScope;
@@ -33,6 +34,7 @@ public class PermissionConsistencyPostgres_Tests
     public async Task PostgreSQL_round_trips_and_seed_upgrades_preserve_revocations_and_manual_scope()
     {
         using var factory = new SecurityPostgresTestFactory("SECURITY_INTEGRATION_POSTGRES");
+        await CheckMfaStateAsync(factory);
         var api = new PermissionConsistencyApi_Tests(factory);
         await api.Role_and_user_round_trips_preserve_independent_and_inherited_grants();
         await api.Invalid_batches_are_atomic_and_never_guess_aliases("Unknown.Future.Permission");
@@ -151,5 +153,38 @@ public class PermissionConsistencyPostgres_Tests
             (await manager.GetRolesAsync(user)).ShouldBe(new[] { "Synthetic custom role" });
         }
         await uow.CompleteAsync();
+    }
+
+    private static async Task CheckMfaStateAsync(SecurityPostgresTestFactory factory)
+    {
+        var school = Guid.Parse(TestAuthHandler.TestTenantId);
+        var id = Guid.NewGuid();
+        var role = new IdentityRole(Guid.NewGuid(), $"Grant-{id:N}", school);
+        using var scope = factory.Services.CreateScope();
+        using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(school);
+        var units = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>();
+        using (var write = units.Begin(requiresNew: true, isTransactional: true))
+        {
+            var db = await scope.ServiceProvider.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+            var user = new IdentityUser(id, $"mfa-{id:N}", $"{id:N}@example.invalid", school);
+            user.AddRole(role.Id);
+            db.Add(user);
+            db.Add(role);
+            db.Add(new PermissionGrant(Guid.NewGuid(), "HR.PayrollManagement.RunPayroll.Lock", "R", role.Name, school));
+            await write.CompleteAsync();
+        }
+
+        using var read = units.Begin(requiresNew: true, isTransactional: false);
+        var access = await scope.ServiceProvider.GetRequiredService<IDbContextProvider<AccessReadDbContext>>().GetDbContextAsync();
+        factory.Queries.Reset();
+        var state = await access.GetLoginStateAsync(id, school, default);
+        state.ShouldNotBeNull();
+        state.Privileged.ShouldBeTrue();
+        factory.Queries.Count.ShouldBe(1);
+        // A stale proof for an unenrolled account cannot bypass current role grants.
+        (await access.GetEnrolledOrCurrentLoginStateAsync(id, school, default)).ShouldBe(state);
+        (await access.GetEnrolledOrCurrentLoginStateAsync(id, Guid.NewGuid(), default)).ShouldBeNull();
+        (await access.GetLoginStateAsync(id, Guid.NewGuid(), default)).ShouldBeNull();
+        await read.CompleteAsync();
     }
 }

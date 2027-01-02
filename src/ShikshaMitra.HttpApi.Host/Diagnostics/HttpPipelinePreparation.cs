@@ -7,6 +7,8 @@ using Microsoft.AspNetCore.RequestLocalization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using ShikshaMitra.EntityFrameworkCore.TenantSettings.SchoolIdentity;
+using Volo.Abp.BlobStoring.Database.EntityFrameworkCore;
 
 namespace ShikshaMitra.Diagnostics;
 
@@ -37,11 +39,28 @@ public sealed class HttpPipelinePreparation(IServiceScopeFactory scopes, ILogger
 		app.Use(next => context => ReferenceEquals(context, _probe) ? Task.CompletedTask : next(context));
 	}
 
-	protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
-		Environment.ProcessorCount == 1
-			? Task.CompletedTask
-			: Task.WhenAll(Task.Run(() => PrepareRoutingAsync(stoppingToken), stoppingToken),
-				PrepareLocalizationAsync(stoppingToken));
+	protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+	{
+		if (Environment.ProcessorCount == 1) return;
+		await Task.WhenAll(Task.Run(() => PrepareRoutingAsync(stoppingToken), stoppingToken),
+			PrepareLocalizationAsync(stoppingToken));
+
+		// The private logo follows school entry. Give routing and localization priority and
+		// translate only the two compact queries, without starting a unit of work or reading data.
+		stoppingToken.ThrowIfCancellationRequested();
+		try
+		{
+			await using var scope = scopes.CreateAsyncScope();
+			var services = scope.ServiceProvider;
+			await EfCoreSchoolBrandingReader.PrepareNavigationAsync(
+				services.GetRequiredService<SchoolBrandingDbContext>(),
+				services.GetRequiredService<BlobStoringDbContext>(), stoppingToken);
+		}
+		catch (Exception e) when (!stoppingToken.IsCancellationRequested)
+		{
+			logger.LogWarning("School logo preparation failed ({ExceptionType}).", e.GetType().Name);
+		}
+	}
 
 	private async Task PrepareRoutingAsync(CancellationToken token)
 	{

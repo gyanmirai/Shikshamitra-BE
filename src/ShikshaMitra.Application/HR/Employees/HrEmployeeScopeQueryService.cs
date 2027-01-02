@@ -51,10 +51,7 @@ public class HrEmployeeScopeQueryService(
 		Guid? academicYearId = null)
 	{
 		var ids = employeeIds.Distinct().ToList();
-		if (ids.Count == 0)
-		{
-			return new Dictionary<Guid, List<Guid>>();
-		}
+		if (ids.Count == 0) return [];
 
 		var rows = await AsyncExecuter.ToListAsync(StageRows(
 			await employeeOrganizationAssignmentRepository.Value.GetQueryableAsync(), ids));
@@ -70,12 +67,13 @@ public class HrEmployeeScopeQueryService(
 				.ToList();
 		}
 
-		return rows
-			.GroupBy(x => x.EmployeeId)
-			.ToDictionary(
-				x => x.Key,
-				x => x.Select(y => y.EducationMediumStageId).Distinct().ToList());
+		return ToStageLookup(rows);
 	}
+
+	internal static Dictionary<Guid, List<Guid>> ToStageLookup(IEnumerable<StageRow> rows) =>
+		rows.GroupBy(x => x.EmployeeId)
+			.ToDictionary(group => group.Key,
+				group => group.Select(row => row.EducationMediumStageId).Distinct().ToList());
 
 	internal sealed record StageRow(Guid EmployeeId, Guid EducationMediumStageId);
 

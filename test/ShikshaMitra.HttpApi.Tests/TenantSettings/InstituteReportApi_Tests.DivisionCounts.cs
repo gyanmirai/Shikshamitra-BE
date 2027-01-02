@@ -74,7 +74,7 @@ public partial class InstituteReportApi_Tests
 	public async Task Zai_empty_truncated_or_malformed_output_has_an_institute_error(string content, string finish, string code)
 	{
 		await using var zai = new InstituteReportTestFactory { Provider = "ZAI" };
-		var (client, _, _) = await new InstituteReportApi_Tests(zai).ClientAsync(); using var http = client;
+		var (client, _, _) = await new InstituteReportApi_Tests(zai, output).ClientAsync(); using var http = client;
 		zai.RawAiResponse = JsonSerializer.Serialize(new { choices = new[] { new { finish_reason = finish, message = new { content } } } });
 		var response = await client.PostAsJsonAsync(Url + "/ai/plan", new InstituteAiPlanInput { Prompt = "can you tell me which class has only one division" });
 		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);

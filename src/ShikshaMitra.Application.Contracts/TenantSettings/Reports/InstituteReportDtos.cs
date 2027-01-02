@@ -128,6 +128,7 @@ public interface IInstituteReportAppService : IApplicationService
 	Task<List<InstituteReportHistoryRowDto>> GetStatusesAsync(List<Guid> ids);
 	Task<InstituteReportJobDto> GetExportAsync(Guid jobId);
 	Task<AcademicReportDownloadDto> DownloadAsync(Guid jobId);
+	Task RevokeDownloadAsync(Guid jobId);
 	Task<InstituteAiPlanResult> PlanAsync(InstituteAiPlanInput input);
 	Task<AcademicReportPreviewDto> AiPreviewAsync(InstituteAiApprovedRequest input);
 	Task<InstituteReportJobDto> AiExportAsync(InstituteAiApprovedRequest input);

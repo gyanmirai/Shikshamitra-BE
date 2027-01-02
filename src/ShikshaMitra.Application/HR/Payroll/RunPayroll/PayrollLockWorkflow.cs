@@ -64,7 +64,7 @@ public class PayrollLockWorkflow(
 		var snapshotByEmployee = await previewGuard.EnsureCurrentAsync(request.PreviewRunId, request.Month, academicYearId, request.EmployeeIds);
 		var sectionReview = (await approvalAccess.ReadSettingsAsync())?.Mode == PayrollApprovalSettings.SectionReview;
 		if (!sectionReview) await approvalAccess.EnsureLegacyIssuanceAsync();
-		await previewGuard.EnsureReviewedAsync(request.PreviewRunId, request.EmployeeIds!);
+		await previewGuard.EnsureReviewedAsync(request.PreviewRunId, request.EmployeeIds!, approvalAccess.ActorId);
 		using var scope = logger.BeginScope(new Dictionary<string, object>
 		{
 			["Month"] = request.Month,

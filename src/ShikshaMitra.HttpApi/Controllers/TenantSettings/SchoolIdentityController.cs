@@ -26,13 +26,15 @@ public class SchoolIdentityController(ISchoolIdentityAppService service) : AbpCo
 		return service.GetBrandingAsync();
 	}
 	[HttpGet("branding/logo")]
-	public Task<IActionResult> BrandingLogoAsync() => BrandingAssetAsync(SchoolIdentityAssetKind.Logo);
+	public Task<IActionResult> BrandingLogoAsync([FromQuery] bool navigation = false) =>
+		BrandingAssetAsync(SchoolIdentityAssetKind.Logo, navigation);
 	[HttpGet("branding/banner")]
 	public Task<IActionResult> BrandingBannerAsync() => BrandingAssetAsync(SchoolIdentityAssetKind.Banner);
 
-	private async Task<IActionResult> BrandingAssetAsync(SchoolIdentityAssetKind kind)
+	private async Task<IActionResult> BrandingAssetAsync(SchoolIdentityAssetKind kind, bool navigation = false)
 	{
-		var result = await service.GetBrandingAssetAsync(kind, Request.Headers.IfMatch.Count == 0 ? Request.Headers.IfNoneMatch.ToString() : null);
+		var condition = Request.Headers.IfMatch.Count == 0 ? Request.Headers.IfNoneMatch.ToString() : null;
+		var result = await service.GetBrandingAssetAsync(kind, condition, navigation);
 		Response.Headers["X-Content-Type-Options"] = "nosniff";
 		Response.Headers.Append(HeaderNames.Vary, "Authorization, Cookie, __tenant");
 		if (result == null)

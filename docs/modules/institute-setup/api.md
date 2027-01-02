@@ -3,7 +3,7 @@ module: institute-setup
 domain: api
 content_type: Reference
 status: canonical
-updated_on: 2026-12-23
+updated_on: 2027-01-01
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -79,6 +79,8 @@ Text comparisons, derived strings, formatted times/hours, identity JSON selectio
 ## Reports
 
 Base route: `/api/app/institute-setup-report`. `InstituteReportController` delegates to `IInstituteReportAppService`; application methods enforce access for direct calls too.
+
+`POST /api/app/institute-setup-report/exports/{jobId}/revoke` disables future downloads of a completed, unexpired file. The signed-in owner must be active in the same school and have report View, Add and source permissions. The action does not read the file or require access to the previous division. A successful request and a repeat return 204. Other users receive 403. Pending, failed or expired files cannot be newly revoked. A revoked file stays unavailable after previous division grants return. Normal expiry and school holds still govern the stored copy. Files already delivered to a device require separate containment.
 
 | Method / suffix | Purpose | Report permission |
 | --- | --- | --- |
@@ -231,6 +233,7 @@ The base route is `api/institute-setup/school-identity`. Configuration operation
 | POST copy | View, ManageOverrides and AccessSignature; explicit source/target, differing years, matching levels and target stamp |
 | GET branding | Authenticated current-school defaults; schoolName, addressLines, schoolPhone, schoolEmail, schoolWebsite and nullable logo/banner metadata containing id, contentType, width and height |
 | GET branding/logo | Authenticated school-default logo bytes, or 204 when absent/hidden |
+| GET branding/logo?navigation=true | Same checks and empty response, with a smaller copy when available and a separate ETag |
 | GET branding/banner | Authenticated school-default banner bytes, or 204 when absent/hidden |
 
 School Identity upload audit records include the operation and asset context, and omit the original filename and image bytes.
@@ -240,6 +243,9 @@ Branding metadata reads the current tenant's persisted Institute Setup name, pos
 Branding images use `Cache-Control: private, no-cache`, tenant-and-asset-specific ETags, and `Vary: Authorization, Cookie, __tenant`.
 Every conditional request authenticates and resolves the current tenant before returning 304 for an unchanged image.
 Replacing an image changes its immutable asset ID and ETag.
+When a new logo is first retained as the school default, the service prepares a proportional copy for the 40-pixel header if the original exceeds 120 pixels on either edge.
+It retains the copy only when it saves bytes.
+Previously retained logos and small images use the original without resizing during the GET.
 Metadata and empty image responses use `private, no-store`.
 Numeric branding routes and signature branding routes do not exist.
 

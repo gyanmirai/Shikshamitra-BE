@@ -27,21 +27,6 @@ public partial class FeeRefundAppService
             retainingReference: categoryId == policy?.ExpenseCategoryId);
     }
 
-    // The concession approval owns the transactional unit of work and replay key.
-    internal async Task CompleteConcessionCashPayoutAsync(FeeRefundRequest request, Guid expenseCategoryId)
-    {
-        if (!request.ConcessionRequestId.HasValue || request.WorkflowVersion != 1 || request.RefundMethod != "Cash")
-            throw new BusinessException(FeeRefundErrorCodes.PaymentNotSettled);
-        await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Approve);
-        await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Process);
-        await financeScopeAccessService.EnsureCollectionPayerAccessibleAsync(request.StudentId, request.FinanceFeeAccountId);
-        await CompleteCashPayoutAsync(request, expenseCategoryId);
-    }
-
-    internal async Task<bool> CanFundConcessionCashAsync(Guid academicYearId, decimal amount) =>
-        await LazyServiceProvider.LazyGetRequiredService<CashExpenseAllocator>()
-            .GetAvailableAsync(academicYearId, new DateTimeOffset(Clock.Now).ToUniversalTime()) >= amount;
-
     private async Task CompleteCashPayoutAsync(FeeRefundRequest request, Guid? expenseCategoryId,
         bool retainingReference = false)
     {

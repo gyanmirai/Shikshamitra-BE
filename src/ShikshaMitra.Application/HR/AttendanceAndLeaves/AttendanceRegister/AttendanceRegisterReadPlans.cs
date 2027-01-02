@@ -28,5 +28,9 @@ public static class AttendanceRegisterReadPlans
 			AttendanceRegisterRowReader.Daily(period, [Guid.Empty]), summaryOnly: true, searchRemarks: false, report: false), token);
 		await AttendanceSummaryRead.PrepareAsync(AttendanceLockReader.LockRows(slips, snapshots, dayLocks, [Guid.Empty],
 			[AttendanceRegisterProjection.ToMonthYear(first)], [first], firstDayOnly: false), token);
+		await AttendanceSummaryRead.PrepareAsync(AttendanceRegisterRowReader.ProjectEmployees(
+			AttendanceRegisterRowReader.ForEmployee(roster, Guid.Empty)), token);
+		await AttendanceSummaryRead.PrepareAsync(AttendanceRegisterRowReader.Punches(
+			AttendanceRegisterRowReader.Daily(period, [Guid.Empty]), summaryOnly: false, searchRemarks: false, report: false), token);
 	}
 }

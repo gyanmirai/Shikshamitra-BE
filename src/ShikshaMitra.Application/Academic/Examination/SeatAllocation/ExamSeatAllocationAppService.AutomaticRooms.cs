@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using ShikshaMitra.Academic.Examination.Exams;
-using ShikshaMitra.Students;
 
 namespace ShikshaMitra.Academic.Examination.SeatAllocation;
 
@@ -19,22 +18,22 @@ public partial class ExamSeatAllocationAppService
             .SelectMany(assignment => assignment.RoomIds.Select(roomId => (roomId, assignment.DivisionId)))
             .ToLookup(assignment => assignment.roomId, assignment => assignment.DivisionId);
 
-    private static Dictionary<Guid, List<Student>> AllocateStudentsToRooms(
-        List<Student> students,
+    private static Dictionary<Guid, List<SeatingRosterStudent>> AllocateStudentsToRooms(
+        List<SeatingRosterStudent> students,
         Dictionary<Guid, int> capacityByRoom,
         Dictionary<Guid, HashSet<Guid>>? assignedRoomsByDivision)
     {
-        var studentsByRoom = capacityByRoom.Keys.ToDictionary(id => id, _ => new List<Student>());
+        var studentsByRoom = capacityByRoom.Keys.ToDictionary(id => id, _ => new List<SeatingRosterStudent>());
         var rooms = capacityByRoom.Keys.ToArray();
         var availableRoomsByDivision = assignedRoomsByDivision?.ToDictionary(
             pair => pair.Key, pair => rooms.Where(pair.Value.Contains).ToArray());
         var remainingCapacity = capacityByRoom.Values.Sum();
 
-        Guid[] AllowedRooms(Student student) => availableRoomsByDivision == null
+        Guid[] AllowedRooms(SeatingRosterStudent student) => availableRoomsByDivision == null
             ? rooms
             : availableRoomsByDivision.GetValueOrDefault(student.DivisionId ?? Guid.Empty) ?? [];
 
-        bool TryPlace(Student student, HashSet<Guid> visitedRooms)
+        bool TryPlace(SeatingRosterStudent student, HashSet<Guid> visitedRooms)
         {
             var allowedRooms = AllowedRooms(student);
             foreach (var roomId in allowedRooms)

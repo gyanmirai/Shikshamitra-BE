@@ -9,6 +9,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using ShikshaMitra.HostTenants;
 using ShikshaMitra.Infrastructure.Auth;
+using ShikshaMitra.Infrastructure.Data;
 using ShikshaMitra.TenantSettings.SchoolIdentity;
 using Shouldly;
 using Volo.Abp.Identity;
@@ -85,10 +86,18 @@ public class SchoolIdentityPostgresApi_Tests
 		using var anonymous = factory.CreateClient(); anonymous.DefaultRequestHeaders.Add("X-Skip-Auth", "true");
 		(await anonymous.GetAsync(Url)).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
 		await using var sql = new NpgsqlConnection(factory.ConnectionString); await sql.OpenAsync();
-		foreach (var table in new[] { "AppAcademicTerms", "AppStudentManagementSettings", "AppStudentRollNumberAssignments" })
+		await using var retained = new NpgsqlCommand("""
+			SELECT
+				(SELECT count(*) FROM "AppAcademicTerms" WHERE "Sentinel" = 'preserve'),
+				(SELECT count(*) FROM "AppStudentManagementSettings" WHERE "Sentinel" = 'preserve'),
+				(SELECT count(*) FROM "AppStudentRollNumberAssignments" WHERE "Sentinel" = 'preserve')
+			""", sql);
+		await using (var counts = await retained.ExecuteReaderAsync())
 		{
-			await using var retained = new NpgsqlCommand($"SELECT count(*) FROM \"{table}\" WHERE \"Sentinel\" = 'preserve'", sql);
-			((long)(await retained.ExecuteScalarAsync())!).ShouldBe(1);
+			(await counts.ReadAsync()).ShouldBeTrue();
+			counts.GetInt64(0).ShouldBe(1);
+			counts.GetInt64(1).ShouldBe(1);
+			counts.GetInt64(2).ShouldBe(1);
 		}
 		await using var history = new NpgsqlCommand("SELECT count(*) FROM \"__EFMigrationsHistory\" WHERE \"MigrationId\" = '20261014053153_AddSchoolIdentity'", sql);
 		((long)(await history.ExecuteScalarAsync())!).ShouldBe(1);
@@ -99,6 +108,7 @@ public class SchoolIdentityPostgresApi_Tests
 	[SchoolIdentityPostgresFact]
 	public async Task Branding_named_routes_revalidate_private_images_after_authentication_and_tenant_resolution()
 	{
+		const string navigation = Url + "/branding/logo?navigation=true";
 		await using var factory = new SchoolIdentityPostgresFactory();
 		using var first = await NewSchoolAsync(factory);
 		using var second = await NewSchoolAsync(factory);
@@ -139,6 +149,27 @@ public class SchoolIdentityPostgresApi_Tests
 		image.Headers.Vary.ShouldContain("Authorization");
 		image.Headers.Vary.ShouldContain("__tenant");
 		var tag = image.Headers.ETag!.ToString();
+		using var reads = new SelectCommandCapture("AbpBlob", new NpgsqlConnectionStringBuilder(factory.ConnectionString).Database);
+		using var thumbnailRequest = new HttpRequestMessage(HttpMethod.Get, navigation);
+		thumbnailRequest.Headers.IfNoneMatch.Add(image.Headers.ETag);
+		using var thumbnail = await first.SendAsync(thumbnailRequest);
+		thumbnail.StatusCode.ShouldBe(HttpStatusCode.OK);
+		thumbnail.Headers.CacheControl!.Private.ShouldBeTrue();
+		thumbnail.Headers.CacheControl.NoCache.ShouldBeTrue();
+		thumbnail.Headers.Vary.ShouldContain("Authorization");
+		thumbnail.Headers.Vary.ShouldContain("__tenant");
+		var navigationTag = thumbnail.Headers.ETag!;
+		navigationTag.ToString().ShouldNotBe(tag);
+		var pixels = await thumbnail.Content.ReadAsByteArrayAsync();
+		SchoolIdentityImageValidation.ValidateLegacy(SchoolIdentityAssetKind.Logo, pixels)
+			.ShouldBe(("image/png", 120, 26));
+		reads.Commands.Count.ShouldBe(1);
+		reads.Commands.Clear();
+		using var revalidate = new HttpRequestMessage(HttpMethod.Get, navigation);
+		revalidate.Headers.IfNoneMatch.Add(navigationTag);
+		using var validated = await first.SendAsync(revalidate);
+		validated.StatusCode.ShouldBe(HttpStatusCode.NotModified);
+		reads.Commands.ShouldBeEmpty();
 		var bannerImage = await first.GetAsync(Url + "/branding/banner");
 		(await bannerImage.Content.ReadAsByteArrayAsync()).ShouldBe(Png);
 		bannerImage.Headers.ETag!.ToString().ShouldNotBe(tag);
@@ -156,7 +187,11 @@ public class SchoolIdentityPostgresApi_Tests
 		anonymous.DefaultRequestHeaders.Add("X-Skip-Auth", "true");
 		anonymous.DefaultRequestHeaders.Add("If-None-Match", tag);
 		(await anonymous.GetAsync(Url + "/branding/logo")).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+		anonymous.DefaultRequestHeaders.IfNoneMatch.Add(navigationTag);
+		(await anonymous.GetAsync(navigation)).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
 		second.DefaultRequestHeaders.Add("If-None-Match", tag);
+		second.DefaultRequestHeaders.IfNoneMatch.Add(navigationTag);
+		(await second.GetAsync(navigation)).StatusCode.ShouldBe(HttpStatusCode.NoContent);
 		(await second.GetAsync(Url + "/branding/logo")).StatusCode.ShouldBe(HttpStatusCode.NoContent);
 		var otherLogo = await UploadAsync(second, SchoolIdentityAssetKind.Logo, "other.png", Png);
 		(await second.PutAsJsonAsync(Url, new SchoolIdentityUpdateDto { Choices = new() { Logo = Custom(otherLogo.Id) } }))
@@ -164,15 +199,24 @@ public class SchoolIdentityPostgresApi_Tests
 		var other = await second.GetAsync(Url + "/branding/logo");
 		other.StatusCode.ShouldBe(HttpStatusCode.OK);
 		other.Headers.ETag!.ToString().ShouldNotBe(tag);
+		using var otherThumbnail = await second.GetAsync(navigation);
+		otherThumbnail.StatusCode.ShouldBe(HttpStatusCode.OK);
+		otherThumbnail.Headers.ETag.ShouldNotBe(navigationTag);
 
 		first.DefaultRequestHeaders.Remove(AlwaysGrantPermissionChecker.TestPermissionsHeader);
-		var replacement = await UploadAsync(first, SchoolIdentityAssetKind.Logo, "replacement.png", Png);
+		var replacement = await UploadAsync(first, SchoolIdentityAssetKind.Logo, "replacement.png", SchoolIdentityTestImage.Png(64, 48));
 		var replaced = await first.PutAsJsonAsync(Url, new SchoolIdentityUpdateDto
 		{
 			ConcurrencyStamp = saved.ConcurrencyStamp, Choices = new() { Logo = Custom(replacement.Id) }
 		});
 		replaced.StatusCode.ShouldBe(HttpStatusCode.OK);
 		first.DefaultRequestHeaders.Add("If-None-Match", tag);
+		first.DefaultRequestHeaders.IfNoneMatch.Add(navigationTag);
+		using var replacedThumbnail = await first.GetAsync(navigation);
+		replacedThumbnail.StatusCode.ShouldBe(HttpStatusCode.OK);
+		replacedThumbnail.Headers.ETag.ShouldNotBe(navigationTag);
+		SchoolIdentityImageValidation.ValidateLegacy(SchoolIdentityAssetKind.Logo, await replacedThumbnail.Content.ReadAsByteArrayAsync())
+			.ShouldBe(("image/png", 64, 48));
 		var changed = await first.GetAsync(Url + "/branding/logo");
 		changed.StatusCode.ShouldBe(HttpStatusCode.OK);
 		changed.Headers.ETag!.ToString().ShouldNotBe(tag);
@@ -185,6 +229,8 @@ public class SchoolIdentityPostgresApi_Tests
 		var hidden = await first.GetAsync(Url + "/branding/logo");
 		hidden.StatusCode.ShouldBe(HttpStatusCode.NoContent);
 		hidden.Headers.CacheControl!.NoStore.ShouldBeTrue();
+		first.DefaultRequestHeaders.IfNoneMatch.Add(replacedThumbnail.Headers.ETag!);
+		(await first.GetAsync(navigation)).StatusCode.ShouldBe(HttpStatusCode.NoContent);
 	}
 
 	private static SchoolIdentitySelectionDto Custom(Guid id) => new() { Mode = SchoolIdentityAssetMode.Custom, AssetId = id };

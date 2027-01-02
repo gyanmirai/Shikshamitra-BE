@@ -68,6 +68,8 @@ public sealed record SchoolScheduleInvitee(Guid Id, Guid? UserId, string Name, b
 	public string? Email { get; init; }
 	public Guid? EmailRecipientId { get; init; }
 	public Dictionary<string, string>? Personalization { get; init; }
+	public string? GuardianDisplayName { get; init; }
+	public string? GuardianStudentName { get; init; }
 }
 public sealed record SchoolScheduleSlot(string Key, DateTimeOffset Start, DateTimeOffset End);
 public sealed record SchoolSchedulePreview(int Recipients, int Required, int Optional, string AudienceVersion,
@@ -93,6 +95,7 @@ public sealed record SchoolScheduleDeliveryRow(Guid Id, string RecipientName, st
 	CommunicationChannelType Channel, string NotificationType, string Status, DateTimeOffset? SentAt,
 	string? FailureReason, bool CanRetry)
 {
+	public string? StudentName { get; init; }
 	public string? GrNumber { get; init; }
 	public string? ClassName { get; init; }
 	public string? DivisionName { get; init; }

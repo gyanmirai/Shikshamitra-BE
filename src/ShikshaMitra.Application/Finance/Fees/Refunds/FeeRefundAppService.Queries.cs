@@ -31,7 +31,8 @@ public partial class FeeRefundAppService
         var visibleRequestIds = input.AcademicYearId.HasValue
             ? await GetVisibleRefundRequestIdsAsync(input.AcademicYearId.Value) : null;
         var externalRequestIds = await ExternalRefundAccess.GetReadableRequestIdsAsync();
-        var reviewableRequestIds = await GetReviewableRefundIdsAsync(input.AcademicYearId);
+        var access = await GetRefundReviewAccessQueryAsync(input.AcademicYearId);
+        var reviewableRequestIds = access.Where(entry => entry.CanDecide).Select(entry => entry.Id);
         var (items, count, statusCounts) = await feeRefundRepository.GetListWithDetailsAsync(input.StudentId, input.AcademicYearId,
             input.AcademicMediumId, input.StandardId, input.DivisionId, input.Status,
             input.LegacyHistory, input.WorkflowVersion, input.Search,
@@ -54,8 +55,9 @@ public partial class FeeRefundAppService
         var dtos = new List<FeeRefundRequestDto>();
         var actionChecks = new RefundActionCheckCache
         {
-            ReviewableIds = itemIds.Length == 0 ? [] : (await AsyncExecuter.ToListAsync(
-                reviewableRequestIds.Where(id => Enumerable.Contains(itemIds, id)))).ToHashSet()
+            CanDecide = itemIds.Length == 0 ? [] : (await AsyncExecuter.ToListAsync(
+                access.Where(entry => Enumerable.Contains(itemIds, entry.Id))))
+                .ToDictionary(entry => entry.Id, entry => entry.CanDecide)
         };
         foreach (var item in items)
         {

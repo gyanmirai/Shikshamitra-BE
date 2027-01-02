@@ -86,8 +86,8 @@ Use a freshly migrated disposable database for each test-host invocation. The te
 generates temporary field-protection keys, so previously seeded encrypted synthetic records
 cannot be reused safely across separate test-host processes.
 
-`FeeRefundApi_Tests` adds explicit Cash completion on administrator creation and independent
-approval, denied Process authority including replay, invalid routing rollback, one expense and
+`FeeRefundApi_Tests` checks pending administrator submissions, denied self-approval, independent
+Cash completion, denied Process authority and replay, invalid routing rollback, one expense and
 subledger entry after retries, previous partial refunds, approval-time annual caps and multi-receipt
 allocation ownership. Retain non-cash and historical Approved Cash payment-recording coverage.
 `FeeRefundApi_Tests.Authenticated_mobile_parent_refund_flows_through_web_approval_and_mobile_history`
@@ -420,7 +420,7 @@ These writes must read the student through `GetForFinanceContextAsync`: `GetAsyn
 `RefundRequestDetailProjection_Tests` verifies request-only fee heads, stage-specific saved amounts, exclusion of previous refunds, selected-allocation grouping, returns and separate paid-charge/late-fee groups without a database.
 
 `FeeRefundRequestLifecycle_Tests` covers Pending mutation, preserved identity, policy and submission metadata, recalculated amounts, unchanged status and protection after approval.
-`FeeRefundApi.EditTests.cs` covers same-request editing, stale-stamp conflicts, reviewer approval and rejection after editing, requester readback, owner-only editing for staff without decision rights, and compatibility with previously edited requests.
+`FeeRefundApi.EditTests.cs` covers same-request editing, stale-stamp conflicts, denial of editor approval and rejection, removal from the editor’s review queue, independent decisions after editing, requester readback, owner-only editing for staff without decision rights, and compatibility with previously edited requests.
 HTTP workflow tests require `SHIKSHAMITRA_REFUND_TEST_DB` pointing to a migrated disposable loopback PostgreSQL database accepted by `FeeRefundApiTestFactory`.
 Without that variable, `FeeRefundApi_Tests`, `ConcessionAutomaticRefundApprovalApi_Tests`, `ConcessionRefundCreationApi_Tests` and `AdmissionFinanceCollectionPostgres_Tests` are reported as skipped.
 Check that a release run reports none of them as skipped.

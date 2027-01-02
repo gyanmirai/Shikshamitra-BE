@@ -37,7 +37,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 	private const string ReportProofIdentityRole = "RecordsReportIdentityReader";
 
 	[Fact]
-	public Task Record_report_release_completed_download_rechecks_persisted_read_grant_but_does_not_require_generation_grant() => RunCertificationScenarioAsync(async () =>
+	public Task Record_report_release_completed_download_rechecks_persisted_source_and_export_grants() => RunCertificationScenarioAsync(async () =>
 	{
 		var proof = await CreateReportReleaseProofAsync();
 		using var actor = _principalAccessor.Change(ProfilePrincipal(proof.ActorId));
@@ -46,6 +46,10 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		var file = await proof.Reports.DownloadAsync(job.Id); file.Content.Length.ShouldBeGreaterThan(1000);
 		await SetReportProofGrantAsync(proof.ActorId, ReportProofAdd, false);
 		(await proof.Checker.IsGrantedAsync(ReportProofAdd)).ShouldBeFalse();
+		await Should.ThrowAsync<AbpAuthorizationException>(() => proof.Reports.DownloadAsync(job.Id));
+		(await GetReportProofListAsync(proof)).Items.Single().CanDownload.ShouldBeFalse();
+		await SetReportProofGrantAsync(proof.ActorId, ReportProofAdd, true);
+		(await proof.Checker.IsGrantedAsync(ReportProofAdd)).ShouldBeTrue();
 		(await proof.Reports.DownloadAsync(job.Id)).Content.SequenceEqual(file.Content).ShouldBeTrue();
 		(await GetReportProofListAsync(proof)).Items.Single().CanDownload.ShouldBeTrue();
 		await SetReportProofGrantAsync(proof.ActorId, ReportProofSource, false);
@@ -160,7 +164,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		var queued = await proof.Reports.CreateAsync(ReportProofInput(proof.StudentId));
 		await SetReportProofGrantAsync(proof.ActorId, ReportProofAdd, false);
 		(await proof.Checker.IsGrantedAsync(ReportProofAdd)).ShouldBeFalse();
-		await proof.Runner.RunAsync(queued.Id); await AssertReportProofFailureAsync(proof, queued.Id, "Students:Records:ReportFailed");
+		await proof.Runner.RunAsync(queued.Id); await AssertReportProofFailureAsync(proof, queued.Id, "Students:Records:ReportFailed", exportRevoked: true);
 	});
 
 	[Theory]
@@ -175,7 +179,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		await CreateReportProofRunner(proof.Generator, proof.Authority, proof.Checker, excel).RunAsync(queued.Id);
 		excel.Invoked.ShouldBeTrue(); excel.GeneratedBytes.ShouldBeGreaterThan(1000);
 		(await proof.Checker.IsGrantedAsync(permission)).ShouldBeFalse();
-		await AssertReportProofFailureAsync(proof, queued.Id, "Students:Records:ReportFailed");
+		await AssertReportProofFailureAsync(proof, queued.Id, "Students:Records:ReportFailed", exportRevoked: permission == ReportProofAdd);
 	});
 
 	[Fact]
@@ -235,13 +239,16 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		db.Entry(job).Property(nameof(StudentRecordReportJob.ExpiresAt)).CurrentValue = DateTimeOffset.UtcNow.AddMinutes(-1);
 		await db.SaveChangesAsync();
 	});
-	private async Task AssertReportProofFailureAsync(ReportReleaseProof proof, Guid id, string code)
+	private async Task AssertReportProofFailureAsync(ReportReleaseProof proof, Guid id, string code, bool exportRevoked = false)
 	{
 		var job = await WithUnitOfWorkAsync(() => GetRequiredService<IRepository<StudentRecordReportJob, Guid>>().GetAsync(id));
 		job.Status.ShouldBe("Failed"); job.ErrorCode.ShouldBe(code); job.BlobName.ShouldBeNull(); job.RowCount.ShouldBeNull(); job.GenerationId.ShouldNotBeNull();
 		(await GetRequiredService<IBlobContainer>().ExistsAsync($"student-record-reports/{TestTenantId}/{proof.ActorId}/{id}-{job.GenerationId}.xlsx")).ShouldBeFalse();
 		(await GetReportProofListAsync(proof)).Items.Single(j => j.Id == id).CanDownload.ShouldBeFalse();
-		(await Should.ThrowAsync<BusinessException>(() => proof.Reports.DownloadAsync(id))).Code.ShouldBe("Students:Records:ReportNotReady");
+		if (exportRevoked)
+			await Should.ThrowAsync<AbpAuthorizationException>(() => proof.Reports.DownloadAsync(id));
+		else
+			(await Should.ThrowAsync<BusinessException>(() => proof.Reports.DownloadAsync(id))).Code.ShouldBe("Students:Records:ReportNotReady");
 	}
 	// The report graph is constructed directly to inject the real checker; supply the UOW normally created by ABP's application-service proxy.
 	private Task<PagedResultDto<StudentRecordReportJobDto>> GetReportProofListAsync(ReportReleaseProof proof) => WithUnitOfWorkAsync(() => proof.Reports.GetListAsync(new()));

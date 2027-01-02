@@ -5,9 +5,11 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Options;
 using ShikshaMitra.Students.StudentEnrollments.Onboarding;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.Security.Passwords;
 using Volo.Abp;
 using Volo.Abp.Account;
 using Volo.Abp.Account.Emailing;
+using Volo.Abp.Auditing;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Identity;
@@ -29,6 +31,7 @@ public class StudentPortalAccountAppService(
 	: AccountAppService(userManager, roleRepository, accountEmailer, securityLogManager, identityOptions)
 {
 	[AllowAnonymous]
+	[DisableAuditing]
 	[UnitOfWork(true)]
 	public override async Task ResetPasswordAsync(ResetPasswordDto input)
 	{
@@ -39,7 +42,11 @@ public class StudentPortalAccountAppService(
 
 		// ABP validates the protected, expiring reset token and password policy first.
 		// A failed or replayed token never confirms a mailbox or grants access.
-		await base.ResetPasswordAsync(input);
+		try { await base.ResetPasswordAsync(input); }
+		catch (AbpIdentityResultException exception) when (SchoolPasswordValidator.PolicyRejection(exception.IdentityResult) is { } rejection)
+		{
+			throw rejection;
+		}
 		if (!firstPortalSetup)
 		{
 			if (user != null && user.ShouldChangePasswordOnNextLogin && user.IsActive && user.TenantId == CurrentTenant.Id &&

@@ -8,6 +8,7 @@ using ShikshaMitra.TenantSettings.SchoolDocuments;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.AspNetCore.Mvc;
+using Volo.Abp.Auditing;
 
 namespace ShikshaMitra.Controllers.TenantSettings;
 
@@ -39,6 +40,7 @@ public class SchoolDocumentsController(ISchoolDocumentAppService service) : AbpC
 	public Task DeleteAsync(Guid id) => service.DeleteAsync(id);
 
 	[HttpGet("{id:guid}/files/{fileId:guid}")]
+	[Audited]
 	public async Task<IActionResult> FileAsync(Guid id, Guid fileId, [FromQuery] bool download = false)
 	{
 		var result = await service.GetFileAsync(id, fileId);

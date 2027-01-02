@@ -177,6 +177,7 @@ public class HrTableExportJob(IRepository<HrReportRun, Guid> runs, IRepository<H
 				await pages.InsertAsync(page);
 		result.Rows = [];
 		await cancellation.EnsureActiveAsync(current);
+		await principals.EnsureExportAsync(current.OwnerUserId);
 		current.AttachExport(request.Format);
 		await runs.UpdateAsync(current, true); await capture.CompleteAsync();
 		logger.LogInformation(

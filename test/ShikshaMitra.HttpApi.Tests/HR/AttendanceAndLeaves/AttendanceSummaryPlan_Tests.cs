@@ -86,8 +86,8 @@ public class AttendanceSummaryPlan_Tests
 			AttendanceSummaryPlans.PrepareAsync(warmup, new CancellationToken(true)));
 		Assert.Equal(0, compilations);
 		await AttendanceSummaryPlans.PrepareAsync(warmup, default);
-		// Five register shapes, default and assigned policies, snapshot and linked holidays.
-		Assert.Equal(9, compilations);
+		// Nine summary shapes plus the selected employee, full punches and policy proof.
+		Assert.Equal(12, compilations);
 		Assert.Empty(warmup.ChangeTracker.Entries());
 
 		await CheckSchoolAsync(Guid.NewGuid());
@@ -129,7 +129,12 @@ public class AttendanceSummaryPlan_Tests
 				await RepositoryQueryAsync<PayrollRunItemSnapshot>(), await RepositoryQueryAsync<StaffAttendanceDayLock>(),
 				[employee], ["2026-04"], [first, last], false), default);
 			await EfCoreAttendanceSummaryCalendarReader.PreparePlansAsync(db, first, last, Guid.NewGuid(), [Guid.NewGuid()], default);
-			Assert.Equal(9, compilations);
+			await AttendanceSummaryRead.PrepareAsync(AttendanceRegisterRowReader.ProjectEmployees(
+				AttendanceRegisterRowReader.ForEmployee(employees, employee)), default);
+			await AttendanceSummaryRead.PrepareAsync(AttendanceRegisterRowReader.Punches(
+				AttendanceRegisterRowReader.Daily(marks, [employee]), false, false, false), default);
+			await EfCoreAttendanceRegisterPolicyReader.PreparePlanAsync(db, employee, first, last, default);
+			Assert.Equal(12, compilations);
 			Assert.Empty(db.ChangeTracker.Entries());
 		}
 	}

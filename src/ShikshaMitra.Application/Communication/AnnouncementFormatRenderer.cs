@@ -13,7 +13,8 @@ namespace ShikshaMitra.Application.Communication;
 internal sealed record AnnouncementFormatValues(string Title, string Message, string? Link,
 	DateTimeOffset? PublishAt, DateTimeOffset? DueAt, string? RecipientName, TimeZoneInfo TimeZone,
 	string RecipientType = "Student", Guid? RecipientId = null,
-	IReadOnlyDictionary<string, string>? Personalization = null, bool HasDocuments = false, string? DocumentLinks = null);
+	IReadOnlyDictionary<string, string>? Personalization = null, bool HasDocuments = false, string? DocumentLinks = null,
+	RecipientPresentation? Recipient = null);
 
 internal static partial class AnnouncementFormatRenderer
 {
@@ -55,16 +56,18 @@ internal static partial class AnnouncementFormatRenderer
 	{
 		var defaults = channel switch
 		{
-			CommunicationChannelType.Email => "Hello {{recipient_name}},\n\n{{message}}\n\n{{document_link}}",
+			CommunicationChannelType.Email => "Dear {{recipient_name}},\n\n{{message}}\n\n{{document_link}}",
 			CommunicationChannelType.InApp => "{{message}}\n{{document_link}}",
 			CommunicationChannelType.Sms => "{{title}}\n{{message}}\n{{action_link}}",
 			_ => "{{message}}\n{{action_link}}"
 		};
+		var guardian = string.Equals(values.RecipientType, "ParentGuardian", StringComparison.OrdinalIgnoreCase);
+		var recipient = values.Recipient ?? RecipientPresentation.For(values.RecipientName, guardian);
 		var fields = new Dictionary<string, string>
 		{
 			["title"] = values.Title.Trim(),
 			["message"] = values.Message,
-			["recipient_name"] = string.IsNullOrWhiteSpace(values.RecipientName) ? "there" : values.RecipientName,
+			["recipient_name"] = recipient.Name,
 			["student_name"] = string.Equals(values.RecipientType, "Student", StringComparison.OrdinalIgnoreCase)
 				? values.RecipientName ?? string.Empty : string.Empty,
 			["student_id"] = string.Equals(values.RecipientType, "Student", StringComparison.OrdinalIgnoreCase)
@@ -87,7 +90,7 @@ internal static partial class AnnouncementFormatRenderer
 			fields["document_link"] = string.Empty;
 		if (channel == CommunicationChannelType.Email)
 			fields["document_link"] = !string.IsNullOrWhiteSpace(values.DocumentLinks)
-				? values.DocumentLinks : values.HasDocuments ? "See attached documents." : string.Empty;
+				? DocumentSection(values.DocumentLinks) : values.HasDocuments ? "Attachments\nSee attached documents." : string.Empty;
 		var errors = new List<string>();
 		if (channel == CommunicationChannelType.WhatsApp && format != null)
 			errors.Add("WhatsApp uses its approved provider layout.");
@@ -103,9 +106,16 @@ internal static partial class AnnouncementFormatRenderer
 		if (format?.Subject != null && subjectPattern == null)
 			errors.Add("This channel uses a message body only.");
 		var subject = subjectPattern == null ? null : Substitute(subjectPattern, fields, errors).Trim();
+		if (channel == CommunicationChannelType.Email)
+		{
+			// Standardize the generated greeting, including previously saved default templates.
+			bodyPattern = EmailGreeting().Replace(bodyPattern.TrimStart(), string.Empty, 1);
+			fields["recipient_context"] = guardian ? recipient.Regarding(values.Personalization) : string.Empty;
+			bodyPattern = "Dear {{recipient_name}},\n\n{{recipient_context}}\n\n" + bodyPattern;
+		}
 		var body = BlankLines().Replace(Substitute(bodyPattern, fields, errors), "\n\n").Trim();
 		if (channel == CommunicationChannelType.Email && !UsesDocumentField(bodyPattern))
-			body = AppendDocumentLinks(body, values.DocumentLinks);
+			body = AppendDocumentLinks(body, string.IsNullOrWhiteSpace(values.DocumentLinks) ? null : DocumentSection(values.DocumentLinks));
 		if (requireContent && (string.IsNullOrWhiteSpace(body) || string.IsNullOrWhiteSpace(values.Message)))
 			errors.Add("Enter an announcement message and a format that produces a body.");
 		if (subject != null && (subject.Length > 256 || HasHeaderControl(subject)))
@@ -143,6 +153,37 @@ internal static partial class AnnouncementFormatRenderer
 
 	internal static string AppendDocumentLinks(string body, string? links) => string.IsNullOrWhiteSpace(links)
 		? body : $"{body.TrimEnd()}\n\n{links}";
+
+	internal static string DocumentSection(string links) => "Attachments\n" + links;
+
+	internal static string DocumentLine(string name, string url) =>
+		$"{name.Replace('\r', ' ').Replace('\n', ' ')}: {url}";
+
+	// Links originate from the existing authenticated document route, never the authored message.
+	internal static string EmailHtml(string body, string? documentLinks)
+	{
+		var encoded = WebUtility.HtmlEncode(body);
+		if (!string.IsNullOrWhiteSpace(documentLinks))
+		{
+			var items = new List<string>();
+			foreach (var line in documentLinks.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+			{
+				var separator = line.LastIndexOf(": http", StringComparison.OrdinalIgnoreCase);
+				if (separator <= 0 || !Uri.TryCreate(line[(separator + 2)..].Trim(), UriKind.Absolute, out var url) ||
+					url.Scheme is not ("https" or "http") || !string.IsNullOrEmpty(url.UserInfo) ||
+					url.AbsolutePath != "/api/communication/documents") continue;
+				items.Add($"<li><a href=\"{WebUtility.HtmlEncode(url.AbsoluteUri)}\">{WebUtility.HtmlEncode(line[..separator])}</a></li>");
+			}
+			if (items.Count > 0)
+			{
+				var section = "<strong>Attachments</strong><ul>" + string.Concat(items) + "</ul>";
+				encoded = encoded.Replace(WebUtility.HtmlEncode(DocumentSection(documentLinks)), section, StringComparison.Ordinal)
+					.Replace(WebUtility.HtmlEncode(documentLinks), section, StringComparison.Ordinal);
+			}
+		}
+		return "<div style=\"font-family:Arial,sans-serif;line-height:1.5\">" +
+			encoded.Replace("\r\n", "\n", StringComparison.Ordinal).Replace("\n", "<br>", StringComparison.Ordinal) + "</div>";
+	}
 
 	internal static string PlainMessage(string message)
 	{
@@ -183,4 +224,6 @@ internal static partial class AnnouncementFormatRenderer
 	private static partial Regex Tags();
 	[GeneratedRegex(@"\n[ \t]*\n(?:[ \t]*\n)+", RegexOptions.CultureInvariant)]
 	private static partial Regex BlankLines();
+	[GeneratedRegex(@"^(?:Hello|Dear)\s+\{\{\s*(?:recipient_name|guardian_name)\s*\}\}\s*[,!]?[ \t]*\n*", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+	private static partial Regex EmailGreeting();
 }

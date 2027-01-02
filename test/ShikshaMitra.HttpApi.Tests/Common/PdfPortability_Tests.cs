@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using System.Threading.Tasks;
-using NSubstitute;
+using Microsoft.Extensions.Configuration;
 using QuestPDF.Infrastructure;
 using ShikshaMitra.Academic.Reports;
 using ShikshaMitra.Common;
@@ -30,6 +30,7 @@ public class PdfPortability_Tests
 	public async Task Existing_generators_render_Gujarati_without_system_fonts(string generator)
 	{
 		QuestPDF.Settings.License = LicenseType.Community;
+		var assets = new PdfRemoteAssetReader(new ConfigurationBuilder().Build());
 		var row = new Dictionary<string, string?> { ["name"] = "દીપ્તિ શાહ" };
 		var academic = new AcademicReportPreviewDto
 		{
@@ -57,7 +58,7 @@ public class PdfPortability_Tests
 			"academic" => await new AcademicPdfService().GenerateReportPdf(academic),
 			"timetable" => await new TimetableReportsPdfService().GenerateAsync(academic),
 			"dynamic" => new AcademicDynamicReportPdfService().Generate(new() { Title = "ગુજરાતી અહેવાલ", Summary = "કર્મચારી" }, academic),
-			"generic" => await new QuestPdfService(Substitute.For<IFontService>(), Substitute.For<IImageService>())
+			"generic" => await new QuestPdfService(new FontService(assets), new ImageService(assets))
 				.GeneratePdfAsBytes(new PDFDocument { Page = new PageSpecs(), Content = new TextElement { Text = "દીપ્તિ શાહ" } }),
 			"professional" => ProfessionalReviewPdfComposer.Compose(new ProfessionalReviewDto
 			{

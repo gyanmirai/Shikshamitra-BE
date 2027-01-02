@@ -69,15 +69,19 @@ public class SmtpCommunicationChannelGateway_Tests
 		await sender.Received(1).SendAsync("test@example.invalid", "Next steps", "Ordinary message\n\nhttps://school.example/inquiry", false);
 	}
 
-	[Fact]
-	public async Task Email_with_announcement_documents_sends_the_files_as_attachments()
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task Email_with_announcement_documents_sends_the_files_as_attachments(bool html)
 	{
 		var sender = Substitute.For<IEmailSender>();
 		var received = false;
+		const string htmlBody = "<p><a href=\"https://school.example/api/communication/documents?file=circular.pdf\">Circular.pdf</a></p>";
 		sender.SendAsync(Arg.Do<MailMessage>(message =>
 		{
 			message.To[0].Address.ShouldBe("test@example.invalid");
-			message.Body.ShouldBe("See attached documents.");
+			message.Body.ShouldBe(html ? htmlBody : "See attached documents.");
+			message.IsBodyHtml.ShouldBe(html);
 			message.Attachments.Count.ShouldBe(1);
 			message.Attachments[0].Name.ShouldBe("Circular.pdf");
 			message.Attachments[0].ContentType.MediaType.ShouldBe("application/pdf");
@@ -87,6 +91,7 @@ public class SmtpCommunicationChannelGateway_Tests
 		var result = await new SmtpCommunicationChannelGateway(sender).SendAsync(new()
 		{
 			Destination = "test@example.invalid", Subject = "School circular", Body = "See attached documents.",
+			HtmlBody = html ? htmlBody : null,
 			Attachments = [new FileDownloadResult([1, 2, 3], "application/pdf", "Circular.pdf")]
 		});
 		received.ShouldBeTrue();

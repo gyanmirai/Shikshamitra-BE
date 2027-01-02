@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Mvc.Diagnostics;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Hosting;
+using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 
 namespace ShikshaMitra.Diagnostics;
@@ -57,7 +58,7 @@ public sealed class ApiRequestTimingObserver : IHostedService, IObserver<Diagnos
 
 	public void OnNext(DiagnosticListener listener)
 	{
-		if (listener.Name is not ("Microsoft.EntityFrameworkCore" or "Microsoft.AspNetCore" or PayrollReadDiagnostics.SourceName)) return;
+		if (listener.Name is not ("Microsoft.EntityFrameworkCore" or "Microsoft.AspNetCore" or PayrollReadDiagnostics.SourceName or RegisterReadDiagnostics.SourceName)) return;
 		lock (_gate)
 		{
 			if (!_stopped)
@@ -68,6 +69,7 @@ public sealed class ApiRequestTimingObserver : IHostedService, IObserver<Diagnos
 	private static bool IsObservedEvent(string name) => name switch
 	{
 		Executed or Failed or Opened or PayrollReadDiagnostics.CheckpointEvent => true,
+		RegisterReadDiagnostics.Checkpoint => ApiRequestTimingScope.Current?.TracksRegister == true,
 		BeforeActionEventData.EventName or BeforeActionFilterOnActionExecutingEventData.EventName or
 			BeforeActionFilterOnActionExecutionEventData.EventName => ApiRequestTimingScope.Current?.TracksPayrollRead == true,
 		_ => false
@@ -81,6 +83,8 @@ public sealed class ApiRequestTimingObserver : IHostedService, IObserver<Diagnos
 			scope.RecordCommand(command.Duration);
 		else if (value.Key == Opened && value.Value is ConnectionEndEventData connection)
 			scope.RecordConnection(connection.Duration);
+		else if (value.Key == RegisterReadDiagnostics.Checkpoint && value.Value is RegisterPhase phase)
+			scope.MarkRegister(phase);
 		else if (value.Key == PayrollReadDiagnostics.CheckpointEvent && value.Value is PayrollReadCheckpoint checkpoint)
 			scope.RecordPayrollCheckpoint(checkpoint);
 		else if (value.Key == BeforeActionEventData.EventName)

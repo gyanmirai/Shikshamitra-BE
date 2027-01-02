@@ -12,7 +12,7 @@ public partial class AttendanceRegisterRowReader
 {
 	// Summaries only test for a holiday. Timing and weekly-off details use the full resolver.
 	private static Dictionary<(Guid, DateOnly), RegisterCalendarDay> SharedHolidays(
-		List<Guid> employees, AttendanceSummaryCalendar calendar)
+		Guid[] employees, AttendanceSummaryCalendar calendar)
 	{
 		var days = new Dictionary<(Guid, DateOnly), RegisterCalendarDay>();
 		foreach (var (date, name) in calendar.Holidays)
@@ -26,7 +26,7 @@ public partial class AttendanceRegisterRowReader
 	private async Task<Dictionary<(Guid EmployeeId, DateOnly Date), AttendanceCaptureMode>> ResolveSummaryModesAsync(
 		List<EmployeeProjection> roster, RegisterSummaries? summaries, IReadOnlyCollection<RegisterPunch> daily, AttendanceCaptureMode? sharedMode)
 	{
-		if (daily.Count == 0 && summaries?.IncompletePunches.Count is null or 0) return [];
+		if (summaries?.IncompletePunches.Count is null or 0 && !daily.Any(IsIncomplete)) return [];
 		var incomplete = daily.Where(IsIncomplete).Select(p => (p.EmployeeId, p.AttendanceDate))
 			.Concat(summaries?.IncompletePunches ?? []);
 		var modes = sharedMode is { } mode
@@ -72,10 +72,11 @@ public partial class AttendanceRegisterRowReader
 
 	private async Task<RegisterSummaries> LoadSummariesAsync(IQueryable<EmployeeAttendance> query,
 		Dictionary<Guid, EmployeeProjection> employees, List<DateOnly> dates,
-		Dictionary<(Guid, DateOnly), RegisterCalendarDay> calendar, AttendanceCaptureMode? sharedMode)
+		Dictionary<(Guid, DateOnly), RegisterCalendarDay> calendar, AttendanceCaptureMode? sharedMode,
+		IReadOnlyDictionary<DateOnly, string>? sharedHolidays)
 	{
 		var counts = await asyncExecuter.ToListAsync(Counts(query, employees.Keys.ToArray(), dates[0], sharedMode));
-		var summaries = new RegisterSummaries(employees, dates, calendar);
+		var summaries = new RegisterSummaries(employees, dates, calendar, sharedHolidays);
 		foreach (var count in counts)
 		{
 			var totals = summaries.ByEmployee[count.EmployeeId];
@@ -93,7 +94,8 @@ public partial class AttendanceRegisterRowReader
 }
 
 internal sealed class RegisterSummaries(Dictionary<Guid, EmployeeProjection> employees, List<DateOnly> dates,
-	Dictionary<(Guid EmployeeId, DateOnly Date), RegisterCalendarDay> calendar)
+	Dictionary<(Guid EmployeeId, DateOnly Date), RegisterCalendarDay> calendar,
+	IReadOnlyDictionary<DateOnly, string>? sharedHolidays = null)
 {
 	internal Dictionary<Guid, AttendanceRegisterSummaryDto> ByEmployee { get; } =
 		employees.Keys.ToDictionary(id => id, _ => new AttendanceRegisterSummaryDto());
@@ -103,19 +105,23 @@ internal sealed class RegisterSummaries(Dictionary<Guid, EmployeeProjection> emp
 	internal IEnumerable<GroupedRegisterProjection> Groups(
 		Dictionary<(Guid EmployeeId, string MonthYear), PayrollLockInfo> locks, HashSet<DateOnly> dayLocks)
 	{
-		// A locked payroll month covers all its dates. Count day locks once per
-		// month, then add only holidays that have not already been locked.
+		// Count shared holidays and day locks once per month, including overlaps.
+		// A locked payroll month still overrides every individual day in that month.
 		var months = dates.GroupBy(ToMonthYear)
-			.Select(g => (g.Key, Days: g.Count(), DayLocks: g.Count(dayLocks.Contains))).ToArray();
-		var holidays = calendar.Where(pair => pair.Value.Holiday != null)
-			.ToLookup(pair => pair.Key.EmployeeId, pair => pair.Key.Date);
+			.Select(g => (g.Key, Days: g.Count(), Locked: g.Count(date =>
+				dayLocks.Contains(date) || sharedHolidays?.ContainsKey(date) == true))).ToArray();
+		var holidays = sharedHolidays == null
+			? calendar.Where(pair => pair.Value.Holiday != null)
+				.ToLookup(pair => pair.Key.EmployeeId, pair => pair.Key.Date)
+			: null;
 		foreach (var (id, employee) in employees)
 		{
 			var totals = ByEmployee[id];
-			totals.Holiday = totals.Locked = 0;
+			totals.Holiday = sharedHolidays?.Count ?? 0;
+			totals.Locked = 0;
 			foreach (var (month, days, lockedDays) in months)
 				totals.Locked += locks.GetValueOrDefault((id, month))?.IsLocked == true ? days : lockedDays;
-			foreach (var date in holidays[id])
+			foreach (var date in holidays?[id] ?? [])
 			{
 				totals.Holiday++;
 				if (!dayLocks.Contains(date) && locks.GetValueOrDefault((id, ToMonthYear(date)))?.IsLocked != true)

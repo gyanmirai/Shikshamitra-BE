@@ -97,7 +97,16 @@ public abstract class ShikshaMitraApiTestBase
 			$"/api/student-enrollment/admissions-crm/workspace/staff?academicYearId={Factory.SeededAcademicYearId}&ownerOnly=true&maxResultCount=25");
 	}
 
-	protected async Task EnsureDefaultTestUserHasTenantWideScopeAsync()
+	protected Task EnsureDefaultTestUserHasTenantWideScopeAsync() =>
+		EnsureTenantWideTestScopeAsync(Guid.Parse(TestAuthHandler.TestUserId));
+
+	protected async Task<HttpClient> CreateScopedTestClientAsync(Guid userId)
+	{
+		await EnsureTenantWideTestScopeAsync(userId);
+		return CreateClientAs(userId);
+	}
+
+	protected async Task EnsureTenantWideTestScopeAsync(Guid userId)
 	{
 		using var scope = Factory.Services.CreateScope();
 		var currentTenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>();
@@ -105,11 +114,16 @@ public abstract class ShikshaMitraApiTestBase
 		var scopeRepository = scope.ServiceProvider.GetRequiredService<IRepository<UserScopeAssignment, Guid>>();
 		var userScopeService = scope.ServiceProvider.GetRequiredService<IUserScopeService>();
 		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
-		var userId = Guid.Parse(TestAuthHandler.TestUserId);
 
 		using (currentTenant.Change(tenantId))
 		using (var uow = uowManager.Begin(new AbpUnitOfWorkOptions(), requiresNew: true))
 		{
+			var accounts = scope.ServiceProvider.GetRequiredService<Volo.Abp.Identity.IIdentityUserRepository>();
+			if (await accounts.FindAsync(userId) == null)
+			{
+				var name = $"test-operator-{userId:N}";
+				await accounts.InsertAsync(new Volo.Abp.Identity.IdentityUser(userId, name, $"{name}@example.invalid", tenantId));
+			}
 			var query = await scopeRepository.GetQueryableAsync();
 			if (!query.Any(x =>
 				    x.UserId == userId &&

@@ -3,7 +3,7 @@ module: host-tenants
 domain: platform
 content_type: Reference
 status: canonical
-updated_on: 2026-12-30
+updated_on: 2027-01-02
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -59,6 +59,9 @@ The header receives the usual tenant DTO with live extension properties while th
 Host management and all writes keep the standard repository.
 After resolution the [account check](../../../src/ShikshaMitra.HttpApi.Host/Middleware/EmployeeSessionMiddleware.cs) opens its own read on the selected school connection.
 The account projection includes disabled and soft-deleted rows and matches both school and user.
+An authenticator proof selects a [narrow account query](../../../src/ShikshaMitra.EntityFrameworkCore/HostTenants/AccessReadDbContext.Mfa.cs) that requires current two-factor enrollment.
+A miss repeats the full privilege check, including organization memberships and grants.
+The middleware still verifies the required session and authenticator proofs against the live security stamp.
 For authenticated school API calls the [dynamic claims contributor](../../../src/ShikshaMitra.HttpApi.Host/OpenIddict/SchoolDynamicClaimsContributor.cs) checks the resolved school against the signed identity.
 The [identity reader](../../../src/ShikshaMitra.EntityFrameworkCore/Security/SchoolIdentityReader.cs) projects active account fields and current direct roles in one independent read.
 A missing active account or mismatched school clears the principal on this path.
@@ -70,6 +73,7 @@ An exact numeric username takes precedence over a different portal user's phone 
 Ordinary names proceed directly to ABP's password grant.
 The [portal access service](../../../src/ShikshaMitra.Application/Students/Portal/StudentAppAccessEnforcement.cs) checks live roles without constructing student association or restriction repositories until needed.
 The session service still evaluates the current permission catalogue, grants, denials and assignment rules separately.
+When just one permission needs a provider check, a negative result ends that check and a positive result still requires a live denial lookup.
 Do not reuse a context across the host and school reads.
 An empty unit of work can complete, but the access context rejects tracked changes.
 Tenant writes, audit history and migrations stay on `ShikshaMitraDbContext`.

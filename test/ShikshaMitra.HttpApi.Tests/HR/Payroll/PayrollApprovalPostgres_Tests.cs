@@ -99,7 +99,7 @@ public partial class PayrollApprovalPostgres_Tests(PayrollApprovalPostgresTestFa
 		var summaryUrl = $"{submissionsUrl}/summary{period}";
 		(await GetAndReadAsync<PayrollSubmissionSummaryDto>(summaryUrl)).ShouldBe(new PayrollSubmissionSummaryDto(0, 0, 0, false));
 		using var configure = await Client.PutAsJsonAsync(settingsUrl, new ConfigurePayrollApprovalCommand
-		{ ApproverId = approverId, Reason = "Synthetic designated approver" });
+		{ ApproverId = approverId, AllowSelfFinalization = true, Reason = "Synthetic designated approver" });
 		configure.StatusCode.ShouldBe(HttpStatusCode.OK, await configure.Content.ReadAsStringAsync());
 		var settings = await PostAsync<PayrollApprovalSettingsDto>(Client, $"{settingsUrl}/activate",
 			new PayrollApprovalSettingsCommand { ExpectedVersion = 1, Reason = "Synthetic approved rollout" });
@@ -160,6 +160,13 @@ public partial class PayrollApprovalPostgres_Tests(PayrollApprovalPostgresTestFa
 		}
 
 		await using var notices = await Factory.UseHrNotificationsAsync();
+		using (var self = await Client.PostAsJsonAsync(submissionsUrl, new SubmitPayrollCommand
+		{
+			Month = month, AcademicYearId = academicYearId, PreviewRunId = run.Id, EmployeeIds = [ids[0]],
+			SelfFinalize = true, CommandKey = Guid.NewGuid(), ExpectedSettingsVersion = settings.Version
+		}))
+			await self.ShouldRejectAsync("PAYROLL_APPROVER_UNAVAILABLE");
+		(await GetAndReadAsync<PayrollSubmissionSummaryDto>(summaryUrl)).ShouldBe(new PayrollSubmissionSummaryDto(0, 0, 0, false));
 		var first = await SubmitAsync(ids[0]);
 		(await approver.GetFromJsonAsync<PayrollSubmissionSummaryDto>(summaryUrl, JsonOptions))
 			.ShouldBe(new PayrollSubmissionSummaryDto(1, 0, 1, false));

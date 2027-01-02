@@ -32,8 +32,8 @@ public class HrEndpointContractSnapshotGuard_Tests(ShikshaMitraApiTestFactory fa
 	// optional worked dates confirmed with a leave request payroll approval pages and payment exception decisions.
 	// Salary TDS adds availability and preview under Run Payroll Adjustments.
 	// Saved-month ESIC attention adds one scoped GET alongside the full impact preview.
-	private const int ExpectedEndpointCount = 489;
-	private const string ExpectedSnapshotHash = "652da826b213f40c2e15f0d6d4dc46c9b0261b59bbc397b0fb77612c4f328b37";
+	private const int ExpectedEndpointCount = 490;
+	private const string ExpectedSnapshotHash = "d40d7b7c7df50412731f3a513232f3592acadcff73b1d3ef6529974b7da28c34";
 
 	[Theory]
 	[InlineData(typeof(EsiStatutoryController))]

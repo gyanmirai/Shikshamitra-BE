@@ -45,60 +45,53 @@ public class ClassManagementDashboardAppService(
 
 		var normalizedRole = NormalizeRole(role);
 
-		var mediumStages = await educationMediumStageRepository.GetListAsync(s => s.EducationMediumId == academicMediumId);
-		var mediumStageIds = mediumStages.Select(s => s.Id).ToHashSet();
+		var mediumStageIds = (await educationMediumStageRepository.GetQueryableAsync())
+			.Where(stage => stage.EducationMediumId == academicMediumId).Select(stage => stage.Id);
+		var standards = await standardRepository.GetListAsync(standard => mediumStageIds.Contains(standard.EducationMediumStageId));
+		var standardIds = standards.Select(standard => standard.Id).ToArray();
+		var divisions = await divisionRepository.GetListAsync(division => Enumerable.Contains(standardIds, division.StandardId));
+		var divisionIds = divisions.Select(division => division.Id).ToArray();
+		var studentCounts = (await AsyncExecuter.ToListAsync((await studentRepository.GetQueryableAsync())
+			.Where(student => student.AcademicMediumId == academicMediumId && student.DivisionId.HasValue && Enumerable.Contains(divisionIds, student.DivisionId.Value))
+			.GroupBy(student => student.DivisionId!.Value)
+			.Select(group => new { DivisionId = group.Key, Count = group.Count() })))
+			.ToDictionary(row => row.DivisionId, row => row.Count);
+		var classTeachers = await classTeacherRepository.GetListAsync(teacher =>
+			teacher.AcademicMediumId == academicMediumId && teacher.Status == ClassTeacherAssignmentStatus.Active &&
+			Enumerable.Contains(standardIds, teacher.StandardId) && Enumerable.Contains(divisionIds, teacher.DivisionId));
+		var teacherAllocations = await AsyncExecuter.ToListAsync((await teacherAllocationRepository.GetQueryableAsync())
+			.Where(allocation => Enumerable.Contains(standardIds, allocation.StandardId) && Enumerable.Contains(divisionIds, allocation.DivisionId))
+			.Select(allocation => new TeacherAllocationRead(allocation.StandardId, allocation.SubjectId,
+				allocation.Teachers.Select(teacher => teacher.TeacherId).ToList())));
+		var assignedSubjectCounts = (await AsyncExecuter.ToListAsync((await assignedSubjectRepository.GetQueryableAsync())
+			.Where(subject => Enumerable.Contains(standardIds, subject.StandardId))
+			.GroupBy(subject => subject.StandardId)
+			.Select(group => new { StandardId = group.Key, Count = group.Count() })))
+			.ToDictionary(row => row.StandardId, row => row.Count);
+		var electiveUnlocked = await AsyncExecuter.CountAsync((await electiveSelectionRepository.GetQueryableAsync())
+			.Where(selection => selection.AcademicMediumId == academicMediumId && !selection.IsLocked));
+		var chapterProgress = await AsyncExecuter.ToListAsync((await chapterProgressRepository.GetQueryableAsync())
+			.Where(progress => Enumerable.Contains(divisionIds, progress.DivisionId))
+			.Select(progress => new ChapterProgressRead(progress.ChapterId, progress.DivisionId, progress.Progress, progress.Remarks)));
 
-		var standards = (await standardRepository.GetListAsync())
-			.Where(s => mediumStageIds.Contains(s.EducationMediumStageId))
-			.ToList();
-		var standardIds = standards.Select(s => s.Id).ToHashSet();
-
-		var divisions = (await divisionRepository.GetListAsync())
-			.Where(d => standardIds.Contains(d.StandardId))
-			.ToList();
-		var divisionIds = divisions.Select(d => d.Id).ToHashSet();
-
-		var students = await studentRepository.GetListAsync(s => s.AcademicMediumId == academicMediumId);
-		var employees = await employeeRepository.GetListAsync();
-		var classTeachers = (await classTeacherRepository.GetListAsync(ct =>
-			ct.AcademicMediumId == academicMediumId &&
-			ct.Status == ClassTeacherAssignmentStatus.Active))
-			.Where(ct => standardIds.Contains(ct.StandardId) && divisionIds.Contains(ct.DivisionId))
-			.ToList();
-		var teacherAllocations = (await teacherAllocationRepository.GetListAsync(includeDetails: true))
-			.Where(a => standardIds.Contains(a.StandardId) && divisionIds.Contains(a.DivisionId))
-			.ToList();
-		var assignedSubjects = (await assignedSubjectRepository.GetListAsync(includeDetails: true))
-			.Where(a => standardIds.Contains(a.StandardId))
-			.ToList();
-		var electiveSelections = await electiveSelectionRepository.GetListAsync(s => s.AcademicMediumId == academicMediumId);
-		var chapterProgress = (await chapterProgressRepository.GetListAsync())
-			.Where(p => divisionIds.Contains(p.DivisionId))
-			.ToList();
-
-		var activeStudents = students.Where(s => s.DivisionId.HasValue && divisionIds.Contains(s.DivisionId.Value)).ToList();
-		var scopedTeacherIds = classTeachers
-			.Select(ct => ct.TeacherId)
-			.Concat(teacherAllocations.SelectMany(a => a.Teachers.Select(t => t.TeacherId)))
-			.ToHashSet();
-		var teachers = employees
-			.Where(e => e.EmployeeGroup == EmployeeGroupType.Teaching && scopedTeacherIds.Contains(e.Id))
-			.ToList();
+		var scopedTeacherIds = classTeachers.Select(teacher => teacher.TeacherId)
+			.Concat(teacherAllocations.SelectMany(allocation => allocation.TeacherIds)).Distinct().ToArray();
+		var teachers = await employeeRepository.GetListAsync(employee =>
+			employee.EmployeeGroup == EmployeeGroupType.Teaching && Enumerable.Contains(scopedTeacherIds, employee.Id));
 		var teacherNames = teachers.ToDictionary(e => e.Id, e => string.IsNullOrWhiteSpace(e.EmployeeName) ? e.EmployeeCode : e.EmployeeName);
 
 		var classTeacherKeys = classTeachers.Select(ct => (ct.StandardId, ct.DivisionId)).ToHashSet();
 		var missingClassTeachers = divisions.Count(d => !classTeacherKeys.Contains((d.StandardId, d.Id)));
 
-		var subjectSlots = divisions.Sum(d => assignedSubjects.Count(a => a.StandardId == d.StandardId));
-		var allocatedSubjectSlots = teacherAllocations.Count(a => a.Teachers.Any());
+		var subjectSlots = divisions.Sum(division => assignedSubjectCounts.GetValueOrDefault(division.StandardId));
+		var allocatedSubjectSlots = teacherAllocations.Count(allocation => allocation.TeacherIds.Count > 0);
 		var missingSubjectTeachers = Math.Max(0, subjectSlots - allocatedSubjectSlots);
 
 		var averageProgress = chapterProgress.Count > 0
 			? ClampPercent((int)Math.Round(chapterProgress.Average(p => p.Progress)))
 			: 0;
 
-		var electiveUnlocked = electiveSelections.Count(s => !s.IsLocked);
-		var capacityRisk = divisions.Count(d => CountStudents(activeStudents, d.Id) > d.Strength);
+		var capacityRisk = divisions.Count(division => studentCounts.GetValueOrDefault(division.Id) > division.Strength);
 		var healthScore = CalculateHealthScore(missingClassTeachers, missingSubjectTeachers, capacityRisk, averageProgress, divisions.Count, subjectSlots);
 
 		var dto = new ClassManagementDashboardDto
@@ -106,11 +99,11 @@ public class ClassManagementDashboardAppService(
 			Role = normalizedRole,
 			HealthScore = healthScore,
 			HealthLabel = healthScore >= 85 ? "Excellent" : healthScore >= 70 ? "Stable" : healthScore >= 55 ? "Needs attention" : "Critical",
-			Metrics = BuildMetrics(normalizedRole, standards, divisions, activeStudents, teachers, missingClassTeachers, missingSubjectTeachers, averageProgress, electiveUnlocked, capacityRisk),
+			Metrics = BuildMetrics(normalizedRole, standards, divisions, studentCounts.Values.Sum(), teachers, missingClassTeachers, missingSubjectTeachers, averageProgress, electiveUnlocked, capacityRisk),
 			Alerts = BuildAlerts(missingClassTeachers, missingSubjectTeachers, capacityRisk, averageProgress, electiveUnlocked),
 			Actions = BuildActions(normalizedRole, missingClassTeachers, missingSubjectTeachers, electiveUnlocked, capacityRisk, averageProgress),
-			ProgressItems = BuildProgressItems(normalizedRole, assignedSubjects, chapterProgress),
-			ClassRisks = BuildClassRisks(divisions, standards, activeStudents, classTeachers, teacherNames, chapterProgress),
+			ProgressItems = BuildProgressItems(normalizedRole, assignedSubjectCounts.Values.Sum(), chapterProgress),
+			ClassRisks = BuildClassRisks(divisions, standards, studentCounts, classTeachers, teacherNames, chapterProgress),
 			TeacherWorkload = BuildTeacherWorkload(teacherAllocations, teacherNames),
 			ProgressTrend = chapterProgress.Count == 0
 				? new ClassManagementDashboardTrendDto()
@@ -131,7 +124,7 @@ public class ClassManagementDashboardAppService(
 		string role,
 		List<Standard> standards,
 		List<Division> divisions,
-		List<Student> students,
+		int studentCount,
 		List<Employee> teachers,
 		int missingClassTeachers,
 		int missingSubjectTeachers,
@@ -142,7 +135,7 @@ public class ClassManagementDashboardAppService(
 		var common = new List<ClassManagementDashboardMetricDto>
 		{
 			Metric("classes", "Classes", standards.Count.ToString(), $"{divisions.Count} divisions", "info"),
-			Metric("students", "Students", students.Count.ToString(), "Active class placements", "success"),
+			Metric("students", "Students", studentCount.ToString(), "Active class placements", "success"),
 			Metric("course-progress", "Course progress", $"{averageProgress}%", "Average chapter completion", averageProgress >= 75 ? "success" : averageProgress >= 50 ? "warning" : "error"),
 			Metric("alerts", "Open risks", (missingClassTeachers + missingSubjectTeachers + capacityRisk).ToString(), "Teacher, capacity and progress risks", missingClassTeachers + missingSubjectTeachers + capacityRisk > 0 ? "warning" : "success")
 		};
@@ -222,14 +215,14 @@ public class ClassManagementDashboardAppService(
 		return actions.Where(a => a.Count > 0 || a.Id == "course-progress" || a.Id == "reports").ToList();
 	}
 
-	private static List<ClassManagementDashboardProgressDto> BuildProgressItems(string role, List<AssignedSubject> assignedSubjects, List<ChapterProgressEntity> chapterProgress)
+	private static List<ClassManagementDashboardProgressDto> BuildProgressItems(string role, int assignedSubjectCount, List<ChapterProgressRead> chapterProgress)
 	{
 		if (chapterProgress.Count == 0)
 		{
 			return
 			[
 				Progress("setup", "Course tracking", "No chapter progress is recorded yet", 0, 75, "behind"),
-				Progress("coverage", "Subject coverage", $"{assignedSubjects.Count} assigned subject(s)", assignedSubjects.Count > 0 ? 70 : 0, 90, assignedSubjects.Count > 0 ? "on-track" : "behind")
+				Progress("coverage", "Subject coverage", $"{assignedSubjectCount} assigned subject(s)", assignedSubjectCount > 0 ? 70 : 0, 90, assignedSubjectCount > 0 ? "on-track" : "behind")
 			];
 		}
 
@@ -243,18 +236,21 @@ public class ClassManagementDashboardAppService(
 	private static List<ClassManagementDashboardClassRiskDto> BuildClassRisks(
 		List<Division> divisions,
 		List<Standard> standards,
-		List<Student> students,
+		IReadOnlyDictionary<Guid, int> studentCounts,
 		List<ClassTeacher.ClassTeacher> classTeachers,
 		Dictionary<Guid, string> teacherNames,
-		List<ChapterProgressEntity> chapterProgress)
+		List<ChapterProgressRead> chapterProgress)
 	{
+		var progressByDivision = chapterProgress.ToLookup(progress => progress.DivisionId);
+		var standardsById = standards.ToDictionary(standard => standard.Id);
+		var classTeachersByDivision = classTeachers.ToLookup(teacher => teacher.DivisionId);
 		return divisions
 			.Select(d =>
 			{
-				var standard = standards.FirstOrDefault(s => s.Id == d.StandardId);
-				var studentCount = CountStudents(students, d.Id);
-				var classTeacher = classTeachers.FirstOrDefault(ct => ct.DivisionId == d.Id);
-				var progressItems = chapterProgress.Where(p => p.DivisionId == d.Id).ToList();
+				var standard = standardsById.GetValueOrDefault(d.StandardId);
+				var studentCount = studentCounts.GetValueOrDefault(d.Id);
+				var classTeacher = classTeachersByDivision[d.Id].FirstOrDefault();
+				var progressItems = progressByDivision[d.Id].ToList();
 				var progress = progressItems.Count > 0 ? ClampPercent((int)Math.Round(progressItems.Average(p => p.Progress))) : 0;
 				var isCapacityRisk = studentCount > d.Strength;
 				var isOwnerRisk = classTeacher == null;
@@ -282,10 +278,10 @@ public class ClassManagementDashboardAppService(
 			.ToList();
 	}
 
-	private static List<ClassManagementDashboardWorkloadDto> BuildTeacherWorkload(List<TeacherSubjectAllocation> allocations, Dictionary<Guid, string> teacherNames)
+	private static List<ClassManagementDashboardWorkloadDto> BuildTeacherWorkload(List<TeacherAllocationRead> allocations, Dictionary<Guid, string> teacherNames)
 	{
 		var rows = allocations
-			.SelectMany(a => a.Teachers.Select(t => new { t.TeacherId, a.StandardId, a.SubjectId }))
+			.SelectMany(allocation => allocation.TeacherIds.Select(teacherId => new { TeacherId = teacherId, allocation.StandardId, allocation.SubjectId }))
 			.GroupBy(x => x.TeacherId)
 			.Select(g =>
 			{
@@ -338,8 +334,8 @@ public class ClassManagementDashboardAppService(
 		return Math.Clamp(score, 0, 100);
 	}
 
-	private static int CountStudents(List<Student> students, Guid divisionId) =>
-		students.Count(s => s.DivisionId == divisionId);
+	private sealed record TeacherAllocationRead(Guid StandardId, Guid SubjectId, List<Guid> TeacherIds);
+	private sealed record ChapterProgressRead(Guid ChapterId, Guid DivisionId, int Progress, string? Remarks);
 
 	private static int ClampPercent(int value) => Math.Clamp(value, 0, 100);
 

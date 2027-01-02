@@ -116,6 +116,7 @@ public class StudentRecordReportRunner(IRepository<StudentRecordReportJob, Guid>
 			}
 			await blobs.SaveAsync(blob, bytes, overrideExisting: false);
 			current.Complete(generation, blob, attendanceRows?.Rows.Count ?? report!.Rows.Count); await jobs.UpdateAsync(current);
+			await LazyServiceProvider.LazyGetRequiredService<StudentReportExportAudit>().GeneratedAsync(current, isPdf);
 			await completion.CompleteAsync();
 		}
 		catch (Exception error)

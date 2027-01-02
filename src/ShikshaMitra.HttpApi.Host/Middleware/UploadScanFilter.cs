@@ -6,6 +6,8 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Net.Http.Headers;
 
@@ -14,6 +16,15 @@ namespace ShikshaMitra.Common.Middleware;
 public sealed class UploadScanFilter(ClamUploadScanner scanner, ILogger<UploadScanFilter> logger)
 	: IAsyncActionFilter
 {
+	public static bool IsRequired(string environmentName, IConfiguration settings)
+	{
+		if (string.Equals(environmentName, Environments.Development, StringComparison.OrdinalIgnoreCase))
+			return settings.GetValue<bool>("UploadScanning:EnableInDevelopment");
+
+		return !string.Equals(environmentName, Environments.Staging, StringComparison.OrdinalIgnoreCase)
+			|| !settings.GetValue<bool>("UploadScanning:PauseInStaging");
+	}
+
 	public async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
 	{
 		var request = context.HttpContext.Request;

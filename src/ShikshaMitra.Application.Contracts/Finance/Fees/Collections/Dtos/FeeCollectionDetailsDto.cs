@@ -41,6 +41,7 @@ public class StudentInfoDto
 public class FeeSummaryDto
 {
     public double TotalFee { get; set; }
+    /// <summary>Gross principal payments recorded for the academic year, net of payment reversals.</summary>
     public double PaidFee { get; set; }
     public double PendingFee { get; set; }
     public decimal OptionalServiceCredit { get; set; }

@@ -242,7 +242,7 @@ public partial class StudentFeeDetailsQueryService(
 							ScheduleSource = d.ScheduleSource.ToString(),
 							Total = (double) (d.OriginalAmount - serviceCancellation),
 							ScheduledTotal = (double) d.ScheduledAmount,
-							Paid = (double) d.AppliedPaymentAmount,
+							Paid = (double) d.PaidAmount,
 							AdjustmentCreditAmount = (double) d.AdjustmentCreditAmount,
 							Due = (double) d.OutstandingAmount,
 							CollectionAmount = collectionAmount,
@@ -308,7 +308,7 @@ public partial class StudentFeeDetailsQueryService(
 			feeSummary = new FeeSummaryDto
 			{
 				TotalFee = (double) dueFees.Sum(d => d.OriginalAmount - d.GetOptionalServiceCancellationAmount()),
-				PaidFee = (double) dueFees.Sum(d => d.AppliedPaymentAmount),
+				PaidFee = (double) dueFees.Sum(d => d.PaidAmount),
 				PendingFee = (double) dueFees.Sum(d => d.OutstandingAmount),
 				OptionalServiceCredit = dueFees.Where(d => d.GetOptionalServiceCancellationId().HasValue).Sum(d => d.AdjustableBalance),
 				ReconciliationAmount = reconByDueFee.Values.Sum(),

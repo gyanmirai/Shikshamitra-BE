@@ -115,13 +115,13 @@ public class FeeLedgerLineDto
     public decimal WithdrawalProrationCredit { get; set; }
     public string? WithdrawalProrationExplanation { get; set; }
 
-    /// <summary>Amount already paid (cleared) against this obligation.</summary>
+    /// <summary>Gross principal payments recorded against this obligation, net of payment reversals.</summary>
     public double Paid { get; set; }
 
     /// <summary>Adjustment credits already applied to this obligation.</summary>
     public double AdjustmentCreditAmount { get; set; }
 
-    /// <summary>Outstanding amount (Total − Paid, clamped to zero).</summary>
+    /// <summary>Canonical outstanding principal after settlement, concessions and adjustments.</summary>
     public double Due { get; set; }
 
     /// <summary>Whole rupee collection amount using the whole rupee round-up rule (Ceiling).</summary>

@@ -42,18 +42,26 @@ public partial class LateFeeCollectionRuntime_Tests
 	[Theory]
 	[InlineData(3000, 500, 0)]
 	[InlineData(5000, 1500, 1500)]
+	[InlineData(5000, 5000, 0)]
 	[InlineData(1000, 0, 0)]
+	[InlineData(0, 0, 0)]
 	public async Task Summary_Preserves_Gross_Paid_Fees_And_Reports_Refunds_Separately(int paid, int refunded, int concession)
 	{
 		using (_currentTenant.Change(TestTenantId))
 		{
 			var (year, student, _, dueId, _) = await SeedStudentWithOverdueDueFeeAsync(0, true, enableLateFee: false);
 			var due = await _dueFeeRepo.GetAsync(dueId);
-			due.ApplyPayment(paid);
+			if (paid > 0) due.ApplyPayment(paid);
 			if (concession > 0) due.ApplyConcession(concession);
 			await _dueFeeRepo.UpdateAsync(due, autoSave: true);
 			var before = await GetSummaryRowAsync(year, student);
 			before.PaidFees.ShouldBe(paid);
+			var formBefore = await _feeCollections.GetCollectFormAsync(student, year);
+			var lineBefore = formBefore.Ledger.SelectMany(month => month.Items).Single(line => line.DueFeeId == dueId);
+			formBefore.Summary.PaidFee.ShouldBe(paid);
+			lineBefore.Paid.ShouldBe(paid);
+			formBefore.Summary.PendingFee.ShouldBe(before.PendingFees);
+			lineBefore.Due.ShouldBe(before.PendingFees);
 			if (refunded > 0) due.ApplyRefund(refunded);
 			await _dueFeeRepo.UpdateAsync(due, autoSave: true);
 
@@ -62,6 +70,13 @@ public partial class LateFeeCollectionRuntime_Tests
 			after.PendingFees.ShouldBe(before.PendingFees);
 			after.Status.ShouldBe(before.Status);
 			ReadSummaryRefund(after).ShouldBe(refunded);
+			var formAfter = await _feeCollections.GetCollectFormAsync(student, year);
+			var lineAfter = formAfter.Ledger.SelectMany(month => month.Items).Single(line => line.DueFeeId == dueId);
+			formAfter.Summary.PaidFee.ShouldBe(paid);
+			lineAfter.Paid.ShouldBe(paid);
+			formAfter.Summary.PendingFee.ShouldBe(before.PendingFees);
+			lineAfter.Due.ShouldBe(lineBefore.Due);
+			lineAfter.Status.ShouldBe(lineBefore.Status);
 
 			var payer = await _studentRepo.GetAsync(student);
 			var input = new GetFeeCollectionSummaryInput
@@ -102,6 +117,21 @@ public partial class LateFeeCollectionRuntime_Tests
 				var returned = await GetSummaryRowAsync(year, student);
 				returned.PaidFees.ShouldBe(paid);
 				ReadSummaryRefund(returned).ShouldBe(0m);
+				var formReturned = await _feeCollections.GetCollectFormAsync(student, year);
+				formReturned.Summary.PaidFee.ShouldBe(paid);
+				formReturned.Ledger.SelectMany(month => month.Items).Single(line => line.DueFeeId == dueId).Paid.ShouldBe(paid);
+			}
+
+			if (paid > 0)
+			{
+				due.ReversePayment(paid);
+				await _dueFeeRepo.UpdateAsync(due, autoSave: true);
+				var reversed = await GetSummaryRowAsync(year, student);
+				var formReversed = await _feeCollections.GetCollectFormAsync(student, year);
+				reversed.PaidFees.ShouldBe(0d);
+				formReversed.Summary.PaidFee.ShouldBe(0d);
+				formReversed.Ledger.SelectMany(month => month.Items).Single(line => line.DueFeeId == dueId).Paid.ShouldBe(0d);
+				formReversed.Summary.PendingFee.ShouldBe(reversed.PendingFees);
 			}
 		}
 	}

@@ -251,6 +251,10 @@ neither paid refunds nor the installment's paid/outstanding balance. Queries
 retain tenant filters and restrict pending requests to the student and academic year.
 The collect form also exposes decimal `summary.refundedAmount` for the selected payer and
 academic year. It totals completed payouts across fee and charge sources, net of reversals.
+The collect form's `summary.paidFee` and each ledger installment's `paid` use gross principal
+payments (`DueFee.PaidAmount`), matching the Collections table's `paidFees`.
+Refunds, concessions and adjustments are independent amounts; the outstanding balance and
+collection status continue to derive from the canonical due and reconciliation facts.
 
 ## Receipt and routing identifiers
 

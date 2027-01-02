@@ -103,6 +103,7 @@ public partial class AttendanceRegisterReader(
 	private async Task<RegisterBatches> LoadScopedBatchesAsync(GetAttendanceRegisterInput input, bool aggregate = false)
 	{
 		var (startDate, endDate, scope) = await ValidateScopeAsync(input);
+		RegisterReadDiagnostics.Mark(RegisterPhase.Scope);
 		return await rowReader.LoadBatchesAsync(input, startDate, endDate, scope, aggregate: aggregate);
 	}
 

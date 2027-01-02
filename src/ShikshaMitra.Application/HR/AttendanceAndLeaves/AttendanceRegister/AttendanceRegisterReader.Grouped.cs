@@ -25,8 +25,12 @@ public partial class AttendanceRegisterReader
 		var offset = Math.Max(input.SkipCount, 0);
 		var page = register.Groups.Skip(offset).Take(size).ToList();
 		var stageNames = register.YearStageNames ?? await rowReader.Lookups.BuildStageNameLookupAsync(StageIds(page));
+		RegisterReadDiagnostics.Mark(RegisterPhase.Labels);
 		if (input.IncludeDays && includeTiming) await timingReader.Value.EnrichAsync(page.SelectMany(group => group.RawDays).ToList());
-		return BuildGroupedPage(register, page, stageNames, offset, size, includeDays: input.IncludeDays);
+		RegisterReadDiagnostics.Mark(RegisterPhase.Enrich);
+		var response = BuildGroupedPage(register, page, stageNames, offset, size, includeDays: input.IncludeDays);
+		RegisterReadDiagnostics.Mark(RegisterPhase.Map);
+		return response;
 	}
 
 	internal async Task<CapturedRegisterPages> CaptureGroupedPagesAsync(
@@ -60,6 +64,7 @@ public partial class AttendanceRegisterReader
 	{
 		var batches = await LoadScopedBatchesAsync(input, aggregate: !input.IncludeDays);
 		var (lockLookup, allDayLocks) = await lockReader.ReadRegisterLocksAsync(batches.EmployeeIds, batches.Dates);
+		RegisterReadDiagnostics.Mark(RegisterPhase.Locks);
 		// The builder yields each employee once in date order. Summary requests can
 		// release the daily rows before processing the next employee.
 		var groups = batches.Rows
@@ -69,6 +74,7 @@ public partial class AttendanceRegisterReader
 			.Concat(batches.Summaries?.Groups(lockLookup, allDayLocks) ?? [])
 			.Where(group => MatchesExceptionFilter(group, input.ExceptionFilter));
 		var groupedRows = AttendanceRegisterOrdering.Apply(groups, input.Sorting);
+		RegisterReadDiagnostics.Mark(RegisterPhase.Groups);
 		return new(groupedRows, lockLookup, allDayLocks, SummarizeGroups(groupedRows), batches.YearStageNames);
 	}
 

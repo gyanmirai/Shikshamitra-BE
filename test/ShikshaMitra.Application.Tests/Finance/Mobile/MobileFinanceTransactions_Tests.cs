@@ -19,6 +19,32 @@ using Permissions = ShikshaMitra.Finance.Mobile.MobileFinancePermissions;
 
 namespace ShikshaMitra.Academic.Mobile;
 
+public class MobileFinanceReceiptProjection_Tests
+{
+	[Theory]
+	[InlineData("ProvisionalFee", "Fee", "PendingVerification", "InReconciliation", "Provisional Fee Receipt", "PendingVerification")]
+	[InlineData("ProvisionalCharge", "Charge", "PendingVerification", "InReconciliation", "Provisional Charge Receipt", "PendingVerification")]
+	[InlineData("ProvisionalFee", "Fee", "Verified", "Paid", "Provisional Fee Receipt", "Verified")]
+	[InlineData("ProvisionalCharge", "Charge", "Rejected", "Reversed", "Provisional Charge Receipt", "Rejected")]
+	[InlineData("ProvisionalFee", "Fee", "PendingVerification", "Reversed", "Provisional Fee Receipt", "Reversed")]
+	[InlineData("FinalFee", "Fee", "NotApplicable", "InReconciliation", "Final Fee Receipt", "Paid")]
+	[InlineData("FinalCharge", "Charge", "NotApplicable", "Paid", "Final Charge Receipt", "Paid")]
+	[InlineData("FinalFee", "Combined", "NotApplicable", "Paid", "Final Fee and Charge Receipt", "Paid")]
+	[InlineData("ProvisionalFee", "Combined", "PendingVerification", "InReconciliation", "Provisional Fee and Charge Receipt", "PendingVerification")]
+	[InlineData("FinalCharge", "Charge", "NotApplicable", "Reversed", "Final Charge Receipt", "Reversed")]
+	[InlineData("FinalFee", "Fee", "NotApplicable", "Cancelled", "Final Fee Receipt", "Cancelled")]
+	public void Finance_transactions_receipt_card_status_and_title(string kind, string scope, string verification, string paymentStatus, string title, string status)
+	{
+		var receipt = new MobileFinanceReceipt(Guid.NewGuid(), "R1", kind, scope, verification, "12.34", new DateOnly(2026, 10, 29),
+			DateTime.UtcNow, Guid.NewGuid(), true, Guid.NewGuid(), null, null, null);
+		var reference = MobileFinanceReadService.TransactionReceiptReferences([receipt], paymentStatus).ShouldHaveSingleItem();
+		reference.Title.ShouldBe(title);
+		reference.Status.ShouldBe(status);
+		reference.Amount.ShouldBe("12.34");
+		reference.ReceiptId.ShouldBe(receipt.Id);
+	}
+}
+
 public partial class MobileAcademicAppService_Tests
 {
 	[Fact]
@@ -26,6 +52,64 @@ public partial class MobileAcademicAppService_Tests
 	{
 		typeof(IMobileFinanceReadService).GetMethod("TransactionsAsync").ShouldNotBeNull();
 	}
+
+	[Fact]
+	public Task Finance_transactions_replace_provisional_documents_independently() => WithUnitOfWorkAsync(async () =>
+	{
+		var tenantId = Guid.NewGuid(); using var tenant = GetRequiredService<ICurrentTenant>().Change(tenantId);
+		var f = await Seed(tenantId, true); using var identity = FinanceIdentity(f.User.Id);
+		await GrantFinancePermissionAsync(f.User.Id, Permissions.View);
+		await GrantFinancePermissionAsync(f.User.Id, Permissions.ViewReceipts);
+		var tx = await Insert(new FeeRecordMetadata(Guid.NewGuid(), tenantId, f.Student.Id, f.Year.Id, 300, "MIXED", FeeCollectionStatus.InReconciliation));
+		await Insert(PaymentMethodRecord.Create(f.Student.Id, tx.Id, 300m, DateTimeOffset.UtcNow, PaymentMethodEnum.Cheque,
+			new ChequeDetails("123456", "Test Bank", "Test Branch", DateOnly.FromDateTime(DateTime.UtcNow)), tenantId: tenantId));
+		FeePaymentReceipt Document(FeeReceiptKind kind, FeeReceiptScope scope, decimal amount, FeeReceiptVerificationStatus verification) =>
+			new(Guid.NewGuid()) { TenantId = tenantId, StudentId = f.Student.Id, AcademicYearId = f.Year.Id,
+				FeeCollectionTransactionId = tx.Id, ReceiptNumber = Guid.NewGuid().ToString(), ReceiptKind = kind,
+				ReceiptScope = scope, TotalPaidAmount = amount, ReceiptDate = DateOnly.FromDateTime(DateTime.UtcNow), VerificationStatus = verification };
+		var fee = await Insert(Document(FeeReceiptKind.ProvisionalFee, FeeReceiptScope.Fee, 200m, FeeReceiptVerificationStatus.PendingVerification));
+		var charge = await Insert(Document(FeeReceiptKind.ProvisionalCharge, FeeReceiptScope.Charge, 100m, FeeReceiptVerificationStatus.PendingVerification));
+		var reads = RealFinanceReads();
+		async Task<MobileFinanceTransaction> Read() => (await reads.TransactionsAsync(f.Student.Id, f.Year.Id)).Items.ShouldHaveSingleItem();
+		var pending = await Read();
+		pending.Receipts.Count.ShouldBe(2);
+		pending.Receipts.ShouldAllBe(r => r.Status == "PendingVerification");
+		pending.Receipts.Single(r => r.ReceiptId == fee.Id).Title.ShouldBe("Provisional Fee Receipt");
+		pending.Receipts.Single(r => r.ReceiptId == charge.Id).Title.ShouldBe("Provisional Charge Receipt");
+		var finalFee = Document(FeeReceiptKind.FinalFee, FeeReceiptScope.Fee, 200m, FeeReceiptVerificationStatus.NotApplicable);
+		finalFee.LinkedProvisionalReceiptId = fee.Id;
+		await Insert(finalFee);
+		var mixed = await Read();
+		mixed.Receipts.Count.ShouldBe(2);
+		mixed.Receipts.Single(r => r.ReceiptId == finalFee.Id).Status.ShouldBe("Paid");
+		mixed.Receipts.Single(r => r.ReceiptId == finalFee.Id).Amount.ShouldBe("200.00");
+		mixed.Receipts.Single(r => r.ReceiptId == charge.Id).Status.ShouldBe("PendingVerification");
+		var finalCharge = Document(FeeReceiptKind.FinalCharge, FeeReceiptScope.Charge, 100m, FeeReceiptVerificationStatus.NotApplicable);
+		finalCharge.LinkedProvisionalReceiptId = charge.Id;
+		await Insert(finalCharge);
+		var complete = await Read();
+		complete.Amount.ShouldBe("300.00");
+		complete.Receipts.Count.ShouldBe(2);
+		complete.Receipts.ShouldAllBe(r => r.Status == "Paid");
+		complete.Receipts.Single(r => r.ReceiptId == finalCharge.Id).Title.ShouldBe("Final Charge Receipt");
+		complete.Receipts.Single(r => r.ReceiptId == finalCharge.Id).Amount.ShouldBe("100.00");
+		complete.Receipts.Single(r => r.ReceiptId == finalFee.Id).Title.ShouldBe("Final Fee Receipt");
+		var wireOptions = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+		using var wire = JsonDocument.Parse(JsonSerializer.Serialize(complete, wireOptions));
+		var wireReceipts = wire.RootElement.GetProperty("receipts").EnumerateArray().ToList();
+		wireReceipts.Count.ShouldBe(2);
+		wireReceipts.ShouldAllBe(r => r.GetProperty("status").GetString() == "Paid");
+		wireReceipts.Single(r => r.GetProperty("receiptId").GetGuid() == finalFee.Id).GetProperty("title").GetString().ShouldBe("Final Fee Receipt");
+		var olderPayments = (await reads.PaymentsAsync(f.Student.Id, f.Year.Id)).Items.ShouldHaveSingleItem();
+		olderPayments.Receipts.Count.ShouldBe(4);
+		using var olderWire = JsonDocument.Parse(JsonSerializer.Serialize(olderPayments, wireOptions));
+		foreach (var reference in olderWire.RootElement.GetProperty("receipts").EnumerateArray())
+		{
+			reference.TryGetProperty("title", out _).ShouldBeFalse();
+			reference.TryGetProperty("amount", out _).ShouldBeFalse();
+			reference.TryGetProperty("status", out _).ShouldBeFalse();
+		}
+	});
 
 	[Fact]
 	public Task Finance_transactions_collection_permission_scope_receipts_and_exact_amounts() => WithUnitOfWorkAsync(async () =>

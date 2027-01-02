@@ -32,7 +32,15 @@ public record MobileFinanceReceipt(Guid Id, string ReceiptNumber, string Receipt
  string TotalPaidAmount, DateOnly ReceiptDate, DateTime CreationTime, Guid? FeeCollectionTransactionId, bool HasPdf,
  Guid? LinkedFinalReceiptId, Guid? LinkedProvisionalReceiptId, string? LinkedFinalReceiptNumber, string? LinkedProvisionalReceiptNumber) { public string Currency => "INR"; }
 public record MobileFinanceReceiptReference(Guid ReceiptId, string ReceiptNumber, string Scope, bool HasPdf,
- string ReceiptKind, string VerificationStatus, Guid? LinkedFinalReceiptId, Guid? LinkedProvisionalReceiptId);
+ string ReceiptKind, string VerificationStatus, Guid? LinkedFinalReceiptId, Guid? LinkedProvisionalReceiptId)
+{
+ [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+ public string? Amount { get; init; }
+ [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+ public string? Title { get; init; }
+ [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+ public string? Status { get; init; }
+}
 public record MobileFinancePayment(Guid PaymentId, string? ReceiptNumber, DateOnly Date, string Amount, string Status, IReadOnlyList<string> PaymentMethods, IReadOnlyList<MobileFinanceReceiptReference> Receipts) { public string Currency => "INR"; }
 [System.Text.Json.Serialization.JsonDerivedType(typeof(MobileConcessionRequest))]
 [System.Text.Json.Serialization.JsonDerivedType(typeof(MobileRefundRequest))]
